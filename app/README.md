@@ -47,7 +47,7 @@ Spring Boot 标准配置优先级：**命令行参数 (`--key=value`) > 进程�
 ## API 响应与失败语义
 
 - **统一信封**：所有非二进制 JSON 接口返回 `{"request_id": "<uuid>", "code": "...", "message": "...", "data": ...}`，响应头包含 `Cache-Control: no-store`。
-- **账号生命周期**：首次启动用 `MSHD_ADMIN_PASSWORD` 创建持久化 `course-admin` 引导管理员。后续启动从 `practice_account` 读取其 PBKDF2 哈希，不再把管理员当作纯环境变量会话。普通账户由管理员通过 `/api/v1/accounts` 创建、停用和改权。JWT 默认 2 小时，`MSHD_JWT_SECRET` 用于跨重启保持签名稳定，账户 revision 变化会立即撤销旧会话。
+- **账号生命周期**：首次启动用 `MSHD_ADMIN_PASSWORD` 创建持久化 `course-admin` 引导管理员。后续启动从 `practice_account` 读取其 PBKDF2 哈希，不再把管理员当作纯环境变量会话。系统不开放公共自助注册，普通账户由管理员通过 `/api/v1/accounts` 创建、停用和改权。JWT 默认 2 小时，`MSHD_JWT_SECRET` 用于跨重启保持签名稳定，账户 revision 变化会立即撤销旧会话。
 - **角色矩阵**：
   - `PROVIDER`（`X-MSHD-Key`）：API 批次接入、Excel 接入、查询自己提交的批次结果；
   - `ADMIN`：全部人员功能及账户、字典发布/回退、窗口、归档、数据库导入、M11 审计检索/导出与 M12 备份恢复核验；
