@@ -78,7 +78,7 @@ def accept_two(base, admin_password, provider_key):
              "enabled":True,"region_prefix":region,"event_code":AREA[:26],"password":password})
     analyst, outsider = login(base,"teacher",password),login(base,"other-reader",password)
     receiver, other = login(base,"partner",password),login(base,"other-partner",password)
-    assert len(call(base,"/accounts",admin)) == 4
+    assert len(call(base,"/accounts",admin)) == 5
     area = row(base,admin,AREA)
     rid=f"/records/{area['record_id']}"
     assert call(base,rid,analyst)["indicator_value"] == "500"
@@ -366,3 +366,4 @@ def main():
 
 if __name__=="__main__":
     main()
+
