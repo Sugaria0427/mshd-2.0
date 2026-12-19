@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"></head><body>
+<div class="top">MSHD 2.0 多源异构灾情数据管理系统<span>灾情管理人员 | 个人中心 | 退出</span></div>
+<div class="wrap"><div class="nav"><p>灾情数据</p><div>灾情列表</div><div class="on">接入批次与异常校核</div><p>态势分析</p><div>统计分析</div><div>地图</div><p>输出</p><div>数据请求记录</div></div>
+<div class="main"><h2>接入批次</h2>
+<table><tr><th>请求编号</th><th>提供方</th><th>通道</th><th>状态</th><th>总数</th><th>成功</th><th>失败</th><th>接收时间</th></tr><tr><td>REQ-20261102-001</td><td>后方指挥部系统</td><td>Excel导入</td><td>部分成功</td><td>6</td><td>5</td><td>1</td><td>2026-11-02 10:00（示例）</td></tr></table>
+<h2 style="margin-top:14px">异常队列</h2>
+<table><tr><th>行号</th><th>原始编码</th><th>失败码段</th><th>原因</th><th>处理状态</th><th>操作</th></tr>
+<tr><td>3</td><td class="code">130127200206202105220204001010301003</td><td>地区码</td><td>第1至12位未命中地区字典</td><td>待处理</td><td>补正</td></tr></table>
+<div class="card" style="margin-top:14px"><b>补正（对话框）</b><br><br>
+<div class="grid" style="grid-template-columns:1fr 1fr"><div><p class="note">原始输入（只读）</p><div class="ph" style="height:90px">id + description 原文</div></div>
+<div><p class="note">补正后业务编码</p><div class="in" style="margin-bottom:6px">36位数字字符串</div><p class="note">补正原因（必填）</p><div class="in" style="height:44px">请输入原因</div></div></div>
+<div class="row" style="margin-top:10px"><span class="btn pri">重新校验并提交</span><span class="btn">取消</span><span class="note">校验未通过时保持异常状态，并显示新的失败字段；补正前后值写入审计。</span></div></div>
+</div></div></body></html>

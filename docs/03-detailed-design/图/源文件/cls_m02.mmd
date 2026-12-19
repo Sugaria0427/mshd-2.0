@@ -1,0 +1,55 @@
+classDiagram
+  direction TB
+  class CodecApi {
+    <<interface>>
+    +validateText() ValidationResult
+    +validateMedia() ValidationResult
+    +decode() DecodedCode
+  }
+  class CodecService
+  class CodeValidator {
+    -List~ValidationRule~ rules
+    +validate(ctx) ValidationResult
+  }
+  class ValidationRule {
+    <<interface>>
+    +check(ctx)
+    +stopOnError() boolean
+  }
+  class StructureRule
+  class DictionaryRule
+  class TextContentRule
+  class MediaContentRule
+  class ValueTypeChecker {
+    +check(ind, value, unit)
+  }
+  class MshdCode {
+    <<value>>
+    -String regionCode
+    -String quakeTime
+    -String sourceCode
+    -String carrierCode
+    -String disasterCode
+    +parse(raw)$ MshdCode
+  }
+  class ValidationResult {
+    <<value>>
+    +Level level
+    +List~SegmentError~ errors
+    +BigDecimal valueNum
+    +String unit
+  }
+  class CodeDecoder {
+    +decode(code, dictVersion) DecodedCode
+  }
+  CodecApi <|.. CodecService
+  CodecService --> CodeValidator
+  CodecService --> CodeDecoder
+  CodeValidator o-- ValidationRule
+  ValidationRule <|.. StructureRule
+  ValidationRule <|.. DictionaryRule
+  ValidationRule <|.. TextContentRule
+  ValidationRule <|.. MediaContentRule
+  TextContentRule --> ValueTypeChecker
+  CodeValidator ..> MshdCode
+  CodeValidator ..> ValidationResult

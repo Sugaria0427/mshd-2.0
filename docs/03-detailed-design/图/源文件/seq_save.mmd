@@ -1,0 +1,23 @@
+sequenceDiagram
+  autonumber
+  participant I as ItemProcessor
+  participant C as CodecApi
+  participant T as RetentionApi
+  participant R as RecordService
+  participant DB as MySQL
+  I->>C: validateText
+  C-->>I: 结果级别
+  alt HARD
+    I->>DB: 明细记失败
+  else PASS或WARN
+    I->>T: effectiveTime
+    T-->>I: 时效与依据
+    I->>R: saveVersion
+    R->>DB: 查找或登记事件
+    R->>DB: 锁定或插入记录
+    R->>DB: 插入新版本
+    R->>R: 选当前版本
+    R->>DB: 更新当前版本
+    R-->>I: SaveOutcome
+    I->>DB: 明细记成功或待校核
+  end

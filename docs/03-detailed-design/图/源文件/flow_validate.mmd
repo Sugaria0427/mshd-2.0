@@ -1,0 +1,22 @@
+flowchart TD
+  S([开始]) --> L{长度为36?}
+  L -- 否 --> H1[/HARD：LENGTH/]
+  L -- 是 --> D{全为数字?}
+  D -- 否 --> H2[/HARD：CHARSET/]
+  D -- 是 --> P[拆成7段]
+  P --> DR["六个码段逐段查字典<br/>收集全部错误"]
+  DR --> E{有错误段?}
+  E -- 是 --> H3[/HARD：错误段列表/]
+  E -- 否 --> CA{文字载体?}
+  CA -- 否 --> H4[/HARD：CARRIER/]
+  CA -- 是 --> V{有指标值?}
+  V -- 否 --> H5[/HARD：VALUE/]
+  V -- 是 --> VT{"值、单位、等级<br/>符合值类型?"}
+  VT -- 否 --> W[/WARN：入库待校核/]
+  VT -- 是 --> OK[/PASS：入库有效/]
+  classDef hard fill:#FDECEC,stroke:#B03A2E
+  classDef warn fill:#FFF6DD,stroke:#B7950B
+  classDef ok fill:#EAF6EC,stroke:#2E7D32
+  class H1,H2,H3,H4,H5 hard
+  class W warn
+  class OK ok

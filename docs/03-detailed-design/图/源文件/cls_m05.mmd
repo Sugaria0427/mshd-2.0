@@ -1,0 +1,38 @@
+classDiagram
+  direction TB
+  class RecordQueryController {
+    <<boundary>>
+    +search() ApiResponse
+    +detail() ApiResponse
+    +versions() ApiResponse
+  }
+  class RecordQueryService {
+    +search(filter, page) PageResult
+    +detail(recordId) RecordDetail
+  }
+  class QueryFilter {
+    <<value>>
+    -String mode
+    -String regionPrefix
+    -List sourceCodes
+    +of(params)$ QueryFilter
+  }
+  class ScopeConditionBuilder {
+    +build(scope) ScopeCondition
+  }
+  class RecordQueryMapper {
+    <<ReadOnlyMapper>>
+    +search() List~RecordRow~
+    +count() long
+  }
+  class OtherModuleApi {
+    <<interface>>
+    IamApi
+    RetentionApi
+    CodecApi
+  }
+  RecordQueryController --> RecordQueryService
+  RecordQueryService --> QueryFilter
+  RecordQueryService --> ScopeConditionBuilder
+  RecordQueryService --> RecordQueryMapper
+  RecordQueryService ..> OtherModuleApi

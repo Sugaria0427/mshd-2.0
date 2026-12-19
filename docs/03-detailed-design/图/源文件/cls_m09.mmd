@@ -1,0 +1,52 @@
+classDiagram
+  direction TB
+  class AuthController {
+    <<boundary>>
+    +login() ApiResponse
+  }
+  class AuthService {
+    +login(username, password) LoginResult
+  }
+  class JwtTokenService {
+    +issue(accountId, perms) String
+    +parse(token) Claims
+  }
+  class JwtAuthFilter
+  class ApiKeyAuthFilter
+  class IamApi {
+    <<interface>>
+    +currentUser() CurrentUser
+    +hasPermission() boolean
+    +scopeOf() DataScope
+  }
+  class IamService
+  class PermissionService {
+    +permsOf(accountId) Set
+  }
+  class ScopeService {
+    +scopeOf(accountId) DataScope
+  }
+  class DataScope {
+    <<value>>
+    +boolean all
+    +Set eventIds
+    +Set regionPrefixes
+    +allows() boolean
+  }
+  class Account {
+    <<entity>>
+    -String username
+    -String passwordHash
+    -String accountType
+    -String status
+  }
+  AuthController --> AuthService
+  AuthService --> JwtTokenService
+  AuthService --> PermissionService
+  AuthService ..> Account
+  JwtAuthFilter --> JwtTokenService
+  ApiKeyAuthFilter ..> Account
+  IamApi <|.. IamService
+  IamService --> PermissionService
+  IamService --> ScopeService
+  ScopeService ..> DataScope

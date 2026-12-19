@@ -1,0 +1,18 @@
+sequenceDiagram
+  autonumber
+  participant U as 管理人员
+  participant C as 查询控制器
+  participant S as 查询服务
+  participant I as IamApi
+  participant R as RetentionApi
+  participant M as 只读Mapper
+  U->>C: GET /records
+  C->>S: search
+  S->>I: scopeOf
+  I-->>S: 数据范围
+  S->>R: liveWindow
+  R-->>S: 时间窗口
+  S->>M: count与search
+  M-->>S: 总数与当前页
+  S-->>C: PageResult
+  C-->>U: 200 列表

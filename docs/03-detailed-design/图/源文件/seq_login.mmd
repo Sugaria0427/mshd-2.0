@@ -1,0 +1,23 @@
+sequenceDiagram
+  autonumber
+  participant U as 人员
+  participant UI as 登录页
+  participant S as AuthService
+  participant M as AccountMapper
+  participant T as JwtTokenService
+  U->>UI: 用户名、密码
+  UI->>S: POST /auth/login
+  S->>M: findByUsername
+  M-->>S: 账户或空
+  alt 不存在或密码错
+    S-->>UI: 401 用户名或密码错误
+  else 已停用
+    S-->>UI: 401 账户已停用
+  else 通过
+    S->>S: 取权限
+    S->>T: issue(2小时)
+    T-->>S: JWT
+    S->>M: 更新登录时间
+    S-->>UI: 200 令牌和权限
+    UI-->>U: 进入灾情列表
+  end

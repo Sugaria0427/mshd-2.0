@@ -1,0 +1,29 @@
+sequenceDiagram
+  autonumber
+  participant P as 提供方
+  participant C as IngestController
+  participant S as IngestService
+  participant DB as MySQL
+  participant W as IngestWorker
+  participant I as ItemProcessor
+  P->>C: POST /ingest/requests
+  C->>S: accept(...)
+  S->>DB: 查请求编号
+  alt 已有且内容相同
+    S-->>C: REPLAY
+  else 已有但内容不同
+    S-->>C: CONFLICT
+  else 新请求
+    S->>DB: 存请求和明细
+    S-)W: 提交后发事件
+    S-->>C: NEW
+  end
+  C-->>P: 202 / 200·207 / 409
+  W->>DB: 状态→处理中
+  loop 每条待处理明细
+    W->>I: processItem
+    I->>DB: 独立事务保存
+  end
+  W->>DB: 统计计数，已完成
+  P->>C: GET 批次结果
+  C-->>P: 逐条结果

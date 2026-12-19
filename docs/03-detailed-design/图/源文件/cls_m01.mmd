@@ -1,0 +1,68 @@
+classDiagram
+  direction TB
+  class IngestController {
+    <<boundary>>
+    +submit() ApiResponse
+    +importExcel() ApiResponse
+    +getResult() ApiResponse
+    +listItems() ApiResponse
+  }
+  class IngestService {
+    <<control>>
+    +accept() AcceptResult
+    +result() BatchResult
+  }
+  class IngestAdapter {
+    <<interface>>
+    +read(InputStream) List~RawItem~
+  }
+  class ExcelIngestAdapter
+  class JsonIngestAdapter
+  class ContentHasher {
+    +hash(items) String
+  }
+  class IngestWorker {
+    <<control>>
+    +process(ingestId)
+  }
+  class IngestRecoveryJob {
+    +resubmitUnfinished()
+  }
+  class ItemProcessor {
+    <<control>>
+    +processItem(item) ItemResult
+  }
+  class ValueUnitSplitter {
+    +split(description) Split
+  }
+  class IngestRequest {
+    <<entity>>
+    -String requestNo
+    -String contentHash
+    -String status
+    -int totalCount
+  }
+  class IngestItem {
+    <<entity>>
+    -int lineNo
+    -String rawPayload
+    -String result
+    -String errorSegment
+  }
+  class OtherModuleApi {
+    <<interface>>
+    CodecApi
+    RetentionApi
+    RecordApi
+  }
+  IngestController --> IngestService
+  IngestController --> IngestAdapter
+  IngestAdapter <|.. ExcelIngestAdapter
+  IngestAdapter <|.. JsonIngestAdapter
+  IngestService --> ContentHasher
+  IngestService ..> IngestWorker : 事件
+  IngestRecoveryJob --> IngestWorker
+  IngestWorker --> ItemProcessor
+  ItemProcessor --> ValueUnitSplitter
+  ItemProcessor ..> OtherModuleApi
+  IngestRequest "1" *-- "1..*" IngestItem

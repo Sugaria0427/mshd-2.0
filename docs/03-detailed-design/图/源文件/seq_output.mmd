@@ -1,0 +1,26 @@
+sequenceDiagram
+  autonumber
+  participant X as 请求系统
+  participant C as OutputController
+  participant S as OutputService
+  participant B as SnapshotBuilder
+  participant DB as MySQL
+  X->>C: POST /outputs
+  C->>S: createOutput
+  S->>DB: 查请求编号
+  alt 已存在
+    S-->>C: 原结果或409
+  else 新请求
+    S->>B: build
+    B->>DB: 写快照，分批
+    B-->>S: 总数、批数
+  end
+  C-->>X: 201
+  loop 每个批次
+    X->>C: GET 批次
+    C->>S: getBatch
+    S->>DB: 读快照，置已发送
+    C-->>X: 批次数据
+    X->>C: POST ack
+    C->>S: 置已确认
+  end

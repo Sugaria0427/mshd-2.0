@@ -1,0 +1,31 @@
+flowchart TB
+  FE["展示层 mshd-web（Vue 3）"]
+  subgraph L1["入口模块包"]
+    direction LR
+    ingest["ingest<br/>M01 灾情接入"]
+    query["query<br/>M05 查询与详情"]
+    stats["stats<br/>M07 统计"]
+    output["output<br/>M08 数据请求输出"]
+  end
+  subgraph L2["业务核心包"]
+    direction LR
+    codec["codec<br/>M02 校验与解码"]
+    retention["retention<br/>M04 时效"]
+    record["record<br/>M03 记录与版本"]
+  end
+  subgraph L3["基础包"]
+    direction LR
+    iam["iam<br/>M09 账户与权限"]
+    dict["dict<br/>M10 字典与策略"]
+    common["common<br/>响应、错误码、事件"]
+  end
+  FE -- "HTTPS/JSON" --> L1
+  L1 -- "codec.api<br/>retention.api" --> L2
+  ingest -- "record.api" --> record
+  query & stats & output -. "只读Mapper" .-> record
+  L1 -- "iam.api" --> iam
+  L2 -- "dict.api" --> dict
+  classDef up fill:#EAF1FB,stroke:#3E5C8A
+  classDef base fill:#F3F6EC,stroke:#6B8E23
+  class ingest,query,stats,output,record,codec,retention up
+  class iam,dict,common base

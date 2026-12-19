@@ -1,0 +1,40 @@
+classDiagram
+  direction TB
+  class RecordApi {
+    <<interface>>
+    +saveVersion(cmd) SaveOutcome
+    +findCurrent(id) RecordSnapshot
+    +listVersions(id) List
+  }
+  class RecordService
+  class EventRegistrar {
+    +findOrCreate(quakeCode) long
+  }
+  class VersionSelector {
+    +select(versions)$ Long
+  }
+  class EarthquakeEvent {
+    <<entity>>
+    -String quakeCode
+    -String regionCode
+  }
+  class DisasterRecord {
+    <<entity>>
+    -String businessCode
+    -String sourceCode
+    -Long currentVersionId
+  }
+  class RecordVersion {
+    <<entity>>
+    -int versionNo
+    -String indicatorValue
+    -String unit
+    -DateTime effectiveAt
+    -String qualityStatus
+  }
+  RecordApi <|.. RecordService
+  RecordService --> EventRegistrar
+  RecordService --> VersionSelector
+  RecordService ..> DisasterRecord
+  EarthquakeEvent "1" -- "0..*" DisasterRecord
+  DisasterRecord "1" *-- "1..*" RecordVersion
