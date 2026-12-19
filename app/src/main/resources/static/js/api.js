@@ -1,4 +1,4 @@
-// Unified API client, session state, and MSHD 2.0 dictionary label lookup
+// Unified API client, session state, and dynamic MSHD 2.0 dictionary catalog
 
 export const ROLE_LABELS = {
   ADMIN: "系统管理员",
@@ -16,7 +16,7 @@ export const SOURCE_LABELS = {
   "141": "地震应急指挥技术协调组",
   "142": "震后政府信息支持工作项目组",
   "180": "灾情快速上报接收处理系统",
-  "181": "地方地震局应急信息服务系统",
+  "181": "地方地震局应急信息服务相关技术系统",
   "199": "其他业务报送",
   "200": "互联网感知",
   "201": "通信网感知",
@@ -77,25 +77,49 @@ export const PROVINCE_NAMES = {
   "65": "新疆维吾尔自治区", "71": "台湾省", "81": "香港特别行政区", "82": "澳门特别行政区",
 };
 
+export const catalogState = {
+  version: 1,
+  regionCount: 0,
+  sources: { ...SOURCE_LABELS },
+  carriers: { ...CARRIER_LABELS },
+  majors: { ...MAJOR_LABELS },
+  subtypes: {},
+  indicators: {},
+  levels: ["无", "轻微", "中等", "严重", "特别严重"],
+  releases: [],
+};
+
 export function sourceName(code) {
-  return SOURCE_LABELS[code] || ("来源 " + code);
+  return catalogState.sources[code] || SOURCE_LABELS[code] || ("来源 " + code);
 }
 
 export function subtypeLabel(typeCode) {
   if (!typeCode || typeCode.length < 3) return typeCode || "—";
-  const major = MAJOR_LABELS[typeCode[0]] || ("大类" + typeCode[0]);
-  const sub = SUBTYPE_MAP[typeCode] || typeCode;
+  const major = catalogState.majors[typeCode[0]] || MAJOR_LABELS[typeCode[0]] || ("大类" + typeCode[0]);
+  const dynamicList = catalogState.subtypes[typeCode[0]] || [];
+  const found = dynamicList.find(s => s.code === typeCode);
+  const sub = found ? found.name : (SUBTYPE_MAP[typeCode] || typeCode);
   return major + " · " + sub;
 }
 
 export function indicatorLabel(typeCode, indCode) {
   if (!typeCode || !indCode) return indCode || "—";
+  const dynamicList = catalogState.indicators[typeCode[0]] || [];
+  const found = dynamicList.find(i => i.code === indCode);
+  if (found) return found.name;
   return INDICATOR_MAP[typeCode[0] + ":" + indCode] || ("指标 " + indCode);
 }
 
 export function formatTime(iso) {
   if (!iso || typeof iso !== "string") return "—";
   return iso.slice(0, 19).replace("T", " ");
+}
+
+export function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / (1024 * 1024)).toFixed(2) + " MB";
 }
 
 export function escapeHtml(str) {
@@ -117,7 +141,7 @@ export const session = {
 
 export async function api(path, options = {}) {
   const headers = new Headers(options.headers);
-  if (session.token) {
+  if (session.token && !options.skipAuth && !headers.has("Authorization") && !headers.has("X-MSHD-Key")) {
     headers.set("Authorization", "Bearer " + session.token);
   }
   const method = (options.method || "GET").toUpperCase();
@@ -140,11 +164,15 @@ export async function api(path, options = {}) {
   };
   if (session.onTrace) session.onTrace(session.lastResponse);
 
-  if (response.status === 401 && path !== "/auth/login") {
+  if (response.status === 401 && path !== "/auth/login" && !options.skipAuth) {
     if (session.onUnauthorized) session.onUnauthorized();
   }
   if (!response.ok) {
-    throw new Error(parsed?.message || ("请求失败（HTTP " + response.status + "）"));
+    const err = new Error(parsed?.message || ("请求失败（HTTP " + response.status + "）"));
+    err.status = response.status;
+    err.code = parsed?.code || "";
+    err.data = parsed?.data ?? null;
+    throw err;
   }
   if (!parsed) {
     throw new Error("服务返回了非 JSON 响应");
@@ -152,12 +180,29 @@ export async function api(path, options = {}) {
   return parsed.data;
 }
 
-export function apiJson(path, method, payload) {
+export function apiJson(path, method, payload, extraOptions = {}) {
+  const headers = new Headers(extraOptions.headers);
+  headers.set("Content-Type", "application/json");
   return api(path, {
+    ...extraOptions,
     method,
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
+}
+
+export async function loadDictionaryCatalog() {
+  const data = await api("/dictionaries/current");
+  catalogState.version = data.version || 1;
+  catalogState.regionCount = data.region_count || 0;
+  catalogState.sources = { ...SOURCE_LABELS, ...(data.sources || {}) };
+  catalogState.carriers = { ...CARRIER_LABELS, ...(data.carriers || {}) };
+  catalogState.majors = { ...MAJOR_LABELS, ...(data.majors || {}) };
+  catalogState.subtypes = data.subtypes || {};
+  catalogState.indicators = data.indicators || {};
+  catalogState.levels = data.levels || catalogState.levels;
+  catalogState.releases = data.releases || [];
+  return catalogState;
 }
 
 export async function fetchMediaBlob(recordId, versionNo) {
@@ -174,4 +219,44 @@ export async function fetchMediaBlob(recordId, versionNo) {
     throw new Error(errMsg);
   }
   return await response.blob();
+}
+
+export async function fetchMediaRefBlob(mediaRef) {
+  const response = await fetch(mediaRef, {
+    headers: { Authorization: "Bearer " + session.token },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    let errMsg = `无法读取授权载体（HTTP ${response.status}）`;
+    try {
+      const err = await response.json();
+      if (err?.message) errMsg = err.message;
+    } catch {}
+    throw new Error(errMsg);
+  }
+  return await response.blob();
+}
+
+export async function downloadAuthorizedFile(path, filename) {
+  const response = await fetch("/api/v1" + path, {
+    headers: { Authorization: "Bearer " + session.token },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    let errMsg = `导出失败（HTTP ${response.status}）`;
+    try {
+      const err = await response.json();
+      if (err?.message) errMsg = err.message;
+    } catch {}
+    throw new Error(errMsg);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

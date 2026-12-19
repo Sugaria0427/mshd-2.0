@@ -1,7 +1,7 @@
 // Offline China 34-province choropleth + verified-coordinate disaster situation map (FR-13 compliant)
-import { CHINA_MARITIME_LINES, CHINA_PROVINCES } from "./china-map-data.js?v=2.1.0";
-import { escapeHtml, formatTime } from "./api.js?v=2.1.0";
-import { hideTooltip, showTooltip } from "./charts.js?v=2.1.0";
+import { CHINA_MARITIME_LINES, CHINA_PROVINCES } from "./china-map-data.js?v=3.0.1";
+import { escapeHtml, formatTime } from "./api.js?v=3.0.1";
+import { hideTooltip, showTooltip } from "./charts.js?v=3.0.1";
 
 const SVG_W = 860;
 const SVG_H = 560;
@@ -58,19 +58,30 @@ export class SituationMap {
     });
   }
 
-  render(mapPayload, records) {
+  render(mapPayload, records = []) {
     this.features = mapPayload?.features || [];
     this.provinceStats = new Map();
 
-    // Aggregate administrative-region coverage strictly by 2-digit GB/T 2260 province prefix
-    for (const r of records || []) {
-      const code2 = (r.region_code || r.business_code?.slice(0, 2) || "").slice(0, 2);
-      if (!code2) continue;
-      const cur = this.provinceStats.get(code2) || { total: 0, valid: 0, mapped: 0 };
-      cur.total++;
-      if (r.quality_status === "有效") cur.valid++;
-      if (r.latitude != null && r.longitude != null) cur.mapped++;
-      this.provinceStats.set(code2, cur);
+    // Prefer exact server-side province_summary (avoids 200-record client truncation)
+    if (Array.isArray(mapPayload?.province_summary)) {
+      for (const p of mapPayload.province_summary) {
+        if (!p.code) continue;
+        this.provinceStats.set(p.code, {
+          total: Number(p.total) || 0,
+          valid: Number(p.valid) || 0,
+          mapped: Number(p.mapped) || 0,
+        });
+      }
+    } else {
+      for (const r of records || []) {
+        const code2 = (r.region_code || r.business_code?.slice(0, 2) || "").slice(0, 2);
+        if (!code2) continue;
+        const cur = this.provinceStats.get(code2) || { total: 0, valid: 0, mapped: 0 };
+        cur.total++;
+        if (r.quality_status === "有效") cur.valid++;
+        if (r.latitude != null && r.longitude != null) cur.mapped++;
+        this.provinceStats.set(code2, cur);
+      }
     }
 
     const maxCount = Math.max(...[...this.provinceStats.values()].map(s => s.total), 1);

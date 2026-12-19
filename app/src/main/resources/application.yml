@@ -24,3 +24,8 @@ mshd:
   regions: ../../region_code(1).xls
   live-days: 30
   admin-username: course-admin
+  # 可选。提供后 JWT 在进程重启后仍可验证。未提供时由本地启动凭据稳定派生。
+  jwt-secret: ${MSHD_JWT_SECRET:}
+  backup-dir: ./backups
+  backup-delay-ms: 900000
+  backup-initial-delay-ms: 900000

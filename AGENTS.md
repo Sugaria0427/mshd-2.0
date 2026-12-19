@@ -35,7 +35,9 @@
 | 编码校验与解码 (M02) | `TextCodec`, `RegionDictionary` | 无状态纯业务规则层，依赖 `DeliverySettings` 只读字典快照；**禁止直接写业务表** |
 | 记录、版本、归档、媒体、分析 (M03–M07) | `IngestService`, `RecordWorkflow`, `MediaUpload` | 维护 `disaster_record` / `record_version` / `media_asset` 写所有权与乐观锁纠错 |
 | 外部输出快照 (M08) | `OutputWorkflow` | 负责快照冻结、分批拉取与状态机流转（`READY → SENT → ACKNOWLEDGED / FAILED → READY`） |
-| 认证、权限与策略 (M09–M10) | `CourseAuth`, `DeliverySettings` | 统一负责令牌校验、角色与地区/事件数据范围、字典版本发布与时效窗口策略 |
+| 认证、权限与策略 (M09–M10) | `CourseAuth`, `DeliverySettings` | 统一负责令牌校验、角色与地区/事件数据范围、字典版本发布/回退与时效窗口策略 |
+| 独立审计检索 (M11) | `AuditService`, `OperationsApi` | 统一负责接入、校核、媒体访问、越权拒绝（401/403）与运维操作脱敏留痕、条件分页检索与 CSV 导出 |
+| 备份恢复与核验 (M12) | `BackupService`, `OperationsApi` | 负责分离目录计划/手动备份、SHA-256 校验清单、受控恢复、损坏差异报告与 RPO/RTO 核验 |
 | 统一错误契约 | `ApiProblem`, `ApiEnvelope`, `GlobalExceptionHandler` | 全站 `/api/v1/**` 唯一响应与异常映射边界，禁止控制器各自拼装不一致的错误结构 |
 
 **SQL 可移植性规则**：优先编写标准 ANSI SQL，禁止新增 H2 专有语法（如 `MERGE INTO ... KEY(...)`），确保向 MySQL 8.0 迁移路径畅通。

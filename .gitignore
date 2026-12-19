@@ -8,6 +8,8 @@ dist/
 # Runtime databases & local work directories
 data/
 app/data/
+backups/
+app/backups/
 *.mv.db
 *.trace.db
 *.lock.db

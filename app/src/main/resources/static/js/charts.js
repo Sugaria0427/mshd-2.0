@@ -1,5 +1,5 @@
 // Offline high-DPI SVG visualization components for MSHD 2.0 (zero external CDN dependencies)
-import { MAJOR_COLORS, MAJOR_LABELS, PROVINCE_NAMES, escapeHtml, indicatorLabel, sourceName, subtypeLabel } from "./api.js?v=2.1.0";
+import { MAJOR_COLORS, MAJOR_LABELS, PROVINCE_NAMES, escapeHtml, indicatorLabel, sourceName, subtypeLabel } from "./api.js?v=3.0.1";
 
 const PALETTE = ["#0d6e61", "#2563a6", "#d97706", "#7c3aed", "#c0392b", "#0891b2", "#4d7c0f", "#be185d"];
 
@@ -34,30 +34,37 @@ function emptyBox(container, text) {
 }
 
 /**
- * 1. Disaster Major-Category Donut Chart
+ * 1. Disaster Major-Category Donut Chart (supports both server summary array & raw record array)
  */
-export function renderCategoryDonut(container, records) {
-  const valid = records.filter(r => r.quality_status === "有效");
-  if (!valid.length) {
+export function renderCategoryDonut(container, recordsOrSummary) {
+  let entries = [];
+  let total = 0;
+  if (Array.isArray(recordsOrSummary) && recordsOrSummary.length && recordsOrSummary[0].major_code != null) {
+    entries = recordsOrSummary.map(item => [item.major_code, Number(item.count) || 0, item.major_name]);
+    total = entries.reduce((acc, [, c]) => acc + c, 0);
+  } else {
+    const valid = (recordsOrSummary || []).filter(r => r.quality_status === "有效");
+    const counts = new Map();
+    for (const r of valid) {
+      const m = (r.disaster_type_code || r.business_code?.slice(30, 31) || "?")[0];
+      counts.set(m, (counts.get(m) || 0) + 1);
+    }
+    entries = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([m, c]) => [m, c, MAJOR_LABELS[m] || ("类别 " + m)]);
+    total = valid.length;
+  }
+  if (!total) {
     emptyBox(container, "当前范围暂无有效灾情记录");
     return;
   }
-  const counts = new Map();
-  for (const r of valid) {
-    const m = (r.disaster_type_code || r.business_code?.slice(30, 31) || "?")[0];
-    counts.set(m, (counts.get(m) || 0) + 1);
-  }
-  const entries = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  const total = valid.length;
   const cx = 104, cy = 104, r = 74, stroke = 24;
   const circ = 2 * Math.PI * r;
   let offset = 0;
 
-  const segments = entries.map(([major, count], i) => {
+  const segments = entries.map(([major, count, customLabel], i) => {
     const frac = count / total;
     const len = frac * circ;
     const color = MAJOR_COLORS[major] || PALETTE[i % PALETTE.length];
-    const label = MAJOR_LABELS[major] || ("类别 " + major);
+    const label = customLabel || MAJOR_LABELS[major] || ("类别 " + major);
     const seg = `<circle class="donut-seg" cx="${cx}" cy="${cy}" r="${r}" fill="none"
       stroke="${color}" stroke-width="${stroke}"
       stroke-dasharray="${len.toFixed(2)} ${(circ - len).toFixed(2)}"
@@ -125,23 +132,28 @@ export function renderRankedBars(container, items, emptyText = "暂无分布数�
 }
 
 /**
- * 3. Recent Effective-Time Activity Bar/Line Chart
+ * 3. Recent Effective-Time Activity Bar/Line Chart (supports server summary array & raw records)
  */
-export function renderTimelineChart(container, records) {
-  if (!records.length) {
+export function renderTimelineChart(container, recordsOrSummary) {
+  if (!recordsOrSummary || !recordsOrSummary.length) {
     emptyBox(container, "暂无时效时间分布数据");
     return;
   }
-  const byDay = new Map();
-  for (const r of records) {
-    const day = (r.effective_at || r.quake_time || "").slice(0, 10);
-    if (!day) continue;
-    const cur = byDay.get(day) || { valid: 0, review: 0 };
-    if (r.quality_status === "有效") cur.valid++;
-    else cur.review++;
-    byDay.set(day, cur);
+  let days;
+  if (recordsOrSummary[0].day != null) {
+    days = recordsOrSummary.map(item => [item.day, { valid: item.valid_count || 0, review: item.review_count || 0 }]).slice(-12);
+  } else {
+    const byDay = new Map();
+    for (const r of recordsOrSummary) {
+      const day = (r.effective_at || r.quake_time || "").slice(0, 10);
+      if (!day) continue;
+      const cur = byDay.get(day) || { valid: 0, review: 0 };
+      if (r.quality_status === "有效") cur.valid++;
+      else cur.review++;
+      byDay.set(day, cur);
+    }
+    days = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-12);
   }
-  const days = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-12);
   if (!days.length) {
     emptyBox(container, "暂无有效日期记录");
     return;
