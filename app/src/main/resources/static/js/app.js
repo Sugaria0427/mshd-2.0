@@ -3,13 +3,13 @@ import {
   CARRIER_LABELS, PROVINCE_NAMES, ROLE_LABELS, api, apiJson, catalogState,
   downloadAuthorizedFile, escapeHtml, fetchMediaBlob, fetchMediaRefBlob,
   formatTime, indicatorLabel, loadDictionaryCatalog, session, sourceName, subtypeLabel,
-} from "./api.js?v=3.0.0";
+} from "./api.js?v=3.0.1";
 import {
   formatGroupLabel, metricKeyOf, metricTitleOf, renderCategoryDonut,
   renderGroupedStatChart, renderRankedBars, renderTimelineChart,
-} from "./charts.js?v=3.0.0";
-import { SituationMap } from "./map-view.js?v=3.0.0";
-import { createOperationsController } from "./operations.js?v=3.0.0";
+} from "./charts.js?v=3.0.1";
+import { SituationMap } from "./map-view.js?v=3.0.1";
+import { createOperationsController } from "./operations.js?v=3.0.1";
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 20;
@@ -1152,21 +1152,34 @@ async function previewOutputMedia(record) {
   if (state.outMediaUrl) { URL.revokeObjectURL(state.outMediaUrl); state.outMediaUrl = null; }
   box.hidden = false;
   box.innerHTML = `<div class="muted">正在经鉴权拉取载体引用 ${escapeHtml(record.media_ref)}…</div>`;
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
   try {
     const blob = await fetchMediaRefBlob(record.media_ref);
     const url = URL.createObjectURL(blob);
     state.outMediaUrl = url;
+    const head = `<div class="sub-box-head" style="width:100%;margin-bottom:4px">
+      <strong>授权载体预览 · ${escapeHtml(record.media_name)}</strong>
+      <button type="button" class="btn ghost sm" id="close-out-media-btn">收起预览</button>
+    </div>`;
+    let contentHtml;
     if (blob.type.startsWith("image/")) {
-      box.innerHTML = `<img src="${url}" alt="授权输出载体"><small class="muted">${escapeHtml(record.media_name)} (${escapeHtml(record.media_ref)})</small>`;
+      contentHtml = `<img src="${url}" alt="授权输出载体">`;
     } else if (blob.type.startsWith("audio/")) {
-      box.innerHTML = `<audio src="${url}" controls></audio><small class="muted">${escapeHtml(record.media_name)}</small>`;
+      contentHtml = `<audio src="${url}" controls style="width:100%"></audio>`;
     } else if (blob.type.startsWith("video/")) {
-      box.innerHTML = `<video src="${url}" controls></video><small class="muted">${escapeHtml(record.media_name)}</small>`;
+      contentHtml = `<video src="${url}" controls style="width:100%"></video>`;
     } else {
-      box.innerHTML = `<pre>${escapeHtml(await blob.text())}</pre><small class="muted">${escapeHtml(record.media_name)}</small>`;
+      contentHtml = `<pre>${escapeHtml(await blob.text())}</pre>`;
     }
+    box.innerHTML = `${head}${contentHtml}<small class="muted">${escapeHtml(blob.type)} · ${escapeHtml(record.media_ref)}</small>`;
+    $("close-out-media-btn").addEventListener("click", () => {
+      box.hidden = true;
+      if (state.outMediaUrl) { URL.revokeObjectURL(state.outMediaUrl); state.outMediaUrl = null; }
+    });
+    toast(`已加载授权载体：${record.media_name}`);
   } catch (err) {
     box.innerHTML = `<div class="alert error">${escapeHtml(err.message)}</div>`;
+    toast("加载授权载体失败：" + err.message, true);
   }
 }
 

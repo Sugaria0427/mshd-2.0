@@ -1,7 +1,7 @@
 // Offline China 34-province choropleth + verified-coordinate disaster situation map (FR-13 compliant)
-import { CHINA_MARITIME_LINES, CHINA_PROVINCES } from "./china-map-data.js?v=3.0.0";
-import { escapeHtml, formatTime } from "./api.js?v=3.0.0";
-import { hideTooltip, showTooltip } from "./charts.js?v=3.0.0";
+import { CHINA_MARITIME_LINES, CHINA_PROVINCES } from "./china-map-data.js?v=3.0.1";
+import { escapeHtml, formatTime } from "./api.js?v=3.0.1";
+import { hideTooltip, showTooltip } from "./charts.js?v=3.0.1";
 
 const SVG_W = 860;
 const SVG_H = 560;

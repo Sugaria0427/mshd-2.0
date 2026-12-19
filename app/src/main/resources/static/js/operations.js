@@ -1,7 +1,7 @@
 // MSHD 2.0 v3.0 operations modules: Codec Workbench, 5-Level Region Picker, M11 Audit Search, M12 Backup & Restore
 import {
   api, apiJson, catalogState, downloadAuthorizedFile, escapeHtml, formatBytes, formatTime,
-} from "./api.js?v=3.0.0";
+} from "./api.js?v=3.0.1";
 
 const $ = (id) => document.getElementById(id);
 

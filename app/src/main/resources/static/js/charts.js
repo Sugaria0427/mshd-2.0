@@ -1,5 +1,5 @@
 // Offline high-DPI SVG visualization components for MSHD 2.0 (zero external CDN dependencies)
-import { MAJOR_COLORS, MAJOR_LABELS, PROVINCE_NAMES, escapeHtml, indicatorLabel, sourceName, subtypeLabel } from "./api.js?v=3.0.0";
+import { MAJOR_COLORS, MAJOR_LABELS, PROVINCE_NAMES, escapeHtml, indicatorLabel, sourceName, subtypeLabel } from "./api.js?v=3.0.1";
 
 const PALETTE = ["#0d6e61", "#2563a6", "#d97706", "#7c3aed", "#c0392b", "#0891b2", "#4d7c0f", "#be185d"];
 
