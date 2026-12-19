@@ -29,6 +29,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
@@ -51,6 +52,7 @@ class BackupService {
                   @Value("${mshd.backup-dir:./backups}") String backupDir) {
         this.db = db;
         this.transactions = new TransactionTemplate(manager);
+        this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         this.json = json;
         this.settings = settings;
         this.audit = audit;
@@ -91,7 +93,7 @@ class BackupService {
                 }
                 Files.createDirectories(targetDir.resolve("media"));
 
-                SnapshotData snap = readSnapshot();
+                SnapshotData snap = transactions.execute(status -> readSnapshot());
                 byte[] snapshotBytes = json.writerWithDefaultPrettyPrinter()
                         .writeValueAsBytes(snap.tables());
                 Path snapshotFile = targetDir.resolve("snapshot.json");
@@ -271,24 +273,28 @@ class BackupService {
             }
 
             try {
-                transactions.executeWithoutResult(status -> applySnapshot(preCheck));
+                transactions.executeWithoutResult(status -> {
+                    applySnapshot(preCheck);
+                    List<Map<String, Object>> postDiffs = verifyDatabaseAgainstManifest(preCheck.manifest());
+                    if (!postDiffs.isEmpty()) {
+                        throw new RestoreVerificationException(postDiffs);
+                    }
+                });
                 settings.invalidateCache();
 
-                List<Map<String, Object>> postDiffs = verifyDatabaseAgainstManifest(preCheck.manifest());
                 long rtoMs = Math.max(1L, (System.nanoTime() - nanoStart) / 1_000_000L);
-                boolean passed = postDiffs.isEmpty();
                 long restoreId = insertRestoreJob(backupId, actor, recoveryPoint, startedAt,
                         DeliverySettings.now(), rpoSeconds, rtoMs,
-                        passed ? "PASSED" : "FAILED", passed ? "COMPLETED" : "ABORTED",
-                        settings.encode(postDiffs));
-                audit.record(actor, passed ? "RESTORE_RUN" : "RESTORE_FAILED", Long.toString(backupId),
-                        null, passed ? "SUCCESS" : "FAILED",
+                        "PASSED", "COMPLETED", settings.encode(List.of()));
+                audit.record(actor, "RESTORE_RUN", Long.toString(backupId), null, "SUCCESS",
                         Map.of("restore_id", restoreId, "rpo_seconds", rpoSeconds,
-                                "rto_ms", rtoMs, "diff_count", postDiffs.size()));
-                return new RestoreOutcome(passed, findRestoreJob(restoreId));
+                                "rto_ms", rtoMs, "diff_count", 0));
+                return new RestoreOutcome(true, findRestoreJob(restoreId));
             } catch (RuntimeException e) {
                 long rtoMs = Math.max(1L, (System.nanoTime() - nanoStart) / 1_000_000L);
-                List<Map<String, Object>> errDiff = List.of(diff("RESTORE", "transaction", "COMMITTED",
+                List<Map<String, Object>> errDiff = e instanceof RestoreVerificationException verification
+                        ? verification.diffs()
+                        : List.of(diff("RESTORE", "transaction", "COMMITTED",
                         "ROLLED_BACK", e.getMessage() == null ? "恢复事务回滚" : e.getMessage()));
                 long restoreId = insertRestoreJob(backupId, actor, recoveryPoint, startedAt,
                         DeliverySettings.now(), rpoSeconds, rtoMs, "FAILED", "ABORTED",
@@ -815,6 +821,17 @@ class BackupService {
             });
         } catch (IOException ignored) {
             // Best-effort cleanup.
+        }
+    }
+
+    private static final class RestoreVerificationException extends RuntimeException {
+        private final List<Map<String, Object>> diffs;
+        private RestoreVerificationException(List<Map<String, Object>> diffs) {
+            super("恢复后数据一致性核验失败");
+            this.diffs = diffs;
+        }
+        private List<Map<String, Object>> diffs() {
+            return diffs;
         }
     }
 

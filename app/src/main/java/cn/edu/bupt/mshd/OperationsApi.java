@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1")
 class OperationsApi {
-    private static final DateTimeFormatter QUAKE_OUT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    private static final DateTimeFormatter QUAKE_OUT = DateTimeFormatter.ofPattern("uuuuMMddHHmmss", java.util.Locale.ROOT);
 
     private final CourseAuth auth;
     private final RecordWorkflow workflow;
@@ -138,7 +138,7 @@ class OperationsApi {
     }
 
     private static String assembleCode(JsonNode body) {
-        String region = body.path("region_code").asText("").strip();
+        String region = digits(body, "region_code", 12);
         String quakeRaw = body.path("quake_time").asText("").strip();
         String quake14;
         if (quakeRaw.matches("[0-9]{14}")) {
@@ -148,15 +148,26 @@ class OperationsApi {
                 String normalized = quakeRaw.replace(' ', 'T');
                 if (normalized.length() == 16) normalized = normalized + ":00";
                 quake14 = LocalDateTime.parse(normalized).format(QUAKE_OUT);
+                if (!quake14.matches("[0-9]{14}")) {
+                    throw ApiProblem.invalid("quake_time 年份须为 4 位数字");
+                }
             } catch (java.time.DateTimeException e) {
                 throw ApiProblem.invalid("quake_time 须为 14 位数字（yyyyMMddHHmmss）或 ISO 时间");
             }
         }
-        String source = body.path("source_code").asText("").strip();
-        String carrier = body.path("carrier_code").asText("").strip();
-        String disasterType = body.path("disaster_type_code").asText("").strip();
-        String indicator = body.path("indicator_code").asText("").strip();
+        String source = digits(body, "source_code", 3);
+        String carrier = digits(body, "carrier_code", 1);
+        String disasterType = digits(body, "disaster_type_code", 3);
+        String indicator = digits(body, "indicator_code", 3);
         return region + quake14 + source + carrier + disasterType + indicator;
+    }
+
+    private static String digits(JsonNode body, String field, int width) {
+        String value = body.path(field).asText("").strip();
+        if (value.length() != width || !value.matches("[0-9]+")) {
+            throw ApiProblem.invalid(field + " 须为 " + width + " 位 ASCII 数字");
+        }
+        return value;
     }
 
     @GetMapping("/audit/events")

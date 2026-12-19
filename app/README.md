@@ -54,6 +54,10 @@ Spring Boot 标准配置优先级：**命令行参数 (`--key=value`) > 进程�
   - `REQUESTER`：授权范围内的外部输出快照创建、状态查询、分批拉取、确认、报失败、重试，以及通过 `media_ref` 经鉴权（支持 HTTP Range 206）读取授权媒体。
 - **常见错误码**：`INVALID_PARAM` (400)、`UNAUTHORIZED` (401)、`FORBIDDEN` (403)、`NOT_FOUND` (404)、`REQUEST_CONFLICT` / `CONFLICT` / `BACKUP_CORRUPTED` (409)、`PAYLOAD_TOO_LARGE` (413)、`SOURCE_UNAVAILABLE` (502)、`BACKUP_FAILED` / `INTERNAL_ERROR` (500)。
 
+### 组码与字典升级
+
+`POST /api/v1/codec/inspect` 支持直接检验原码或按字段组码。分段输入的 `region_code`、`source_code`、`carrier_code`、`disaster_type_code`、`indicator_code` 分别为 12、3、1、3、3 位 ASCII 数字，`quake_time` 为 14 位时间码或 ISO 本地时间。宽度错误返回 HTTP 400 和 `INVALID_PARAM`，消息标明字段。字典按实际发布顺序继承旧版增量，回退后按明确的父版本发布。
+
 ## 构建与测试
 
 ```powershell

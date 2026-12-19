@@ -29,6 +29,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -471,6 +473,52 @@ class IterationThreeWorkflowTest {
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(json.readTree(afterRollback).path("data").path("version").asLong()).isEqualTo(1L);
         assertThat(json.readTree(afterRollback).path("data").path("sources").has("102")).isFalse();
+    }
+
+    @Test
+    void rejectsShiftedSegmentsEvenWhenTotalLengthIsCorrect() throws Exception {
+        String token = login("course-admin", ADMIN_PASS);
+        mvc.perform(post("/api/v1/codec/inspect")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"region_code":"632626200206","quake_time":"20210522020400",
+                                 "source_code":"10","carrier_code":"10","disaster_type_code":"302",
+                                 "indicator_code":"001","description":"500平方米"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_PARAM"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("source_code")));
+    }
+
+    @Test
+    @Transactional
+    void inheritsLegacyReleasesAcrossGapsAndRespectsRollback(
+            @Autowired JdbcTemplate db, @Autowired DeliverySettings settings, @Autowired TextCodec codec) {
+        String insert = "INSERT INTO dictionary_release(published_at, entries) VALUES (CURRENT_TIMESTAMP, ?)";
+        db.update(insert, """
+                [{"type":"source","code":"102","label":"甲"}]
+                """);
+        long first = db.queryForObject("SELECT MAX(version_id) FROM dictionary_release", Long.class);
+        db.update(insert, "[]");
+        db.update("DELETE FROM dictionary_release WHERE version_id > ?", first);
+        db.update(insert, """
+                [{"type":"source","code":"103","label":"乙"}]
+                """);
+        long second = db.queryForObject("SELECT MAX(version_id) FROM dictionary_release", Long.class);
+        settings.rollbackDictionary("admin", second);
+        var changes = settings.document("""
+                [{"type":"source","code":"104","label":"丙"}]
+                """);
+        settings.publish("admin", changes, codec);
+        assertThat(settings.overrides(settings.currentVersion()))
+                .containsEntry("source:102", "甲").containsEntry("source:103", "乙").containsEntry("source:104", "丙");
+        assertThat(settings.revisions().get(1).get("base_version")).isEqualTo(first);
+
+        settings.rollbackDictionary("admin", first);
+        settings.publish("admin", changes, codec);
+        assertThat(settings.overrides(settings.currentVersion()))
+                .containsEntry("source:102", "甲").containsEntry("source:104", "丙").doesNotContainKey("source:103");
     }
 
     private String login(String username, String password) throws Exception {

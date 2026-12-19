@@ -16,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class DeliverySettings {
+    // 旧版发布记录没有父版本。按实际发布顺序继承，允许序号有空洞，显式回退优先。
+    private static final String RELEASE_BASE =
+            "COALESCE(base_version, LAG(version_id, 1, 1) OVER (ORDER BY version_id))";
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final int defaultWindow;
@@ -55,32 +58,19 @@ class DeliverySettings {
 
     private Map<String, String> readSnapshot(long version) {
         var releases = db.query(
-                "SELECT version_id, base_version, entries FROM dictionary_release WHERE version_id <= ? ORDER BY version_id",
-                (r, n) -> new ReleaseRow(r.getLong(1), r.getObject(2) == null ? null : r.getLong(2), r.getString(3)),
+                "SELECT version_id, " + RELEASE_BASE + ", entries FROM dictionary_release WHERE version_id <= ? ORDER BY version_id",
+                (r, n) -> new ReleaseRow(r.getLong(1), r.getLong(2), r.getString(3)),
                 version);
-        if (releases.isEmpty()) {
-            return Map.of();
-        }
-        Map<Long, ReleaseRow> byId = new HashMap<>();
-        for (ReleaseRow row : releases) {
-            byId.put(row.versionId(), row);
-        }
         List<ReleaseRow> chain = new ArrayList<>();
-        ReleaseRow cursor = byId.get(version);
-        if (cursor != null && cursor.baseVersion() != null) {
-            var visited = new java.util.HashSet<Long>();
-            while (cursor != null && visited.add(cursor.versionId())) {
-                chain.add(cursor);
-                Long parent = cursor.baseVersion();
-                if (parent == null || parent <= 1L) {
-                    break;
-                }
-                cursor = byId.get(parent);
+        long target = version;
+        for (int i = releases.size() - 1; i >= 0; i--) {
+            ReleaseRow row = releases.get(i);
+            if (row.versionId() == target) {
+                chain.add(row);
+                target = row.baseVersion();
             }
-            Collections.reverse(chain);
-        } else {
-            chain = releases;
         }
+        Collections.reverse(chain);
         var result = new HashMap<String, String>();
         for (ReleaseRow row : chain) {
             document(row.entries()).forEach(item -> result.put(
@@ -222,13 +212,13 @@ class DeliverySettings {
     List<Map<String, Object>> revisions() {
         long active = currentVersion();
         return db.query("""
-                SELECT version_id, base_version, published_at, entries
+                SELECT version_id, %s, published_at, entries
                 FROM dictionary_release ORDER BY version_id DESC
-                """, (r, n) -> {
+                """.formatted(RELEASE_BASE), (r, n) -> {
             long version = r.getLong(1);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("version", version);
-            row.put("base_version", r.getObject(2) == null ? Math.max(1L, version - 1L) : r.getLong(2));
+            row.put("base_version", r.getLong(2));
             row.put("published_at", r.getString(3));
             row.put("entries", document(r.getString(4)));
             row.put("active", version == active);
@@ -268,5 +258,5 @@ class DeliverySettings {
         return OffsetDateTime.now(TextCodec.BUSINESS_ZONE);
     }
 
-    private record ReleaseRow(long versionId, Long baseVersion, String entries) {}
+    private record ReleaseRow(long versionId, long baseVersion, String entries) {}
 }

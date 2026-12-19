@@ -237,7 +237,7 @@ class RecordWorkflow {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> overview(Access access, String mode) {
         String safeMode = (mode == null || mode.isBlank()) ? "all" : mode.strip();
-        var records = collect(access, Map.of("mode", safeMode), 5000);
+        var records = collect(access, Map.of("mode", safeMode), 100_000);
 
         int validCount = 0;
         int reviewCount = 0;
@@ -330,7 +330,7 @@ class RecordWorkflow {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> map(Access access, Map<String, String> filter) {
-        var records = collect(access, filter, 5000);
+        var records = collect(access, filter, 100_000);
         var points = new ArrayList<Map<String, Object>>();
         var provStats = new LinkedHashMap<String, int[]>();
 
