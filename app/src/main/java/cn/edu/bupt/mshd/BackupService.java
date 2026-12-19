@@ -43,19 +43,21 @@ class BackupService {
     private final ObjectMapper json;
     private final DeliverySettings settings;
     private final AuditService audit;
+    private final CourseAuth auth;
     private final Path backupRoot;
     private final String displayBackupDir;
     private final Object backupLock = new Object();
 
     BackupService(JdbcTemplate db, PlatformTransactionManager manager, ObjectMapper json,
                   DeliverySettings settings, AuditService audit,
-                  @Value("${mshd.backup-dir:./backups}") String backupDir) {
+                  @Value("${mshd.backup-dir:./backups}") String backupDir, CourseAuth auth) {
         this.db = db;
         this.transactions = new TransactionTemplate(manager);
         this.transactions.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         this.json = json;
         this.settings = settings;
         this.audit = audit;
+        this.auth = auth;
         Path raw = Path.of(backupDir);
         this.backupRoot = raw.toAbsolutePath().normalize();
         this.displayBackupDir = raw.isAbsolute()
@@ -275,6 +277,7 @@ class BackupService {
             try {
                 transactions.executeWithoutResult(status -> {
                     applySnapshot(preCheck);
+                    auth.ensureBootstrapAccount();
                     List<Map<String, Object>> postDiffs = verifyDatabaseAgainstManifest(preCheck.manifest());
                     if (!postDiffs.isEmpty()) {
                         throw new RestoreVerificationException(postDiffs);

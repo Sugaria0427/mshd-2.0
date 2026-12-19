@@ -120,7 +120,7 @@ class CourseAuth {
     }
 
 
-    private void ensureBootstrapAccount() {
+    void ensureBootstrapAccount() {
         Account prior = find(username);
         if (prior != null) {
             if (!"ADMIN".equals(prior.role())) {
