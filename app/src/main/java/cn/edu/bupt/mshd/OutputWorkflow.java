@@ -50,7 +50,7 @@ class OutputWorkflow {
         if ((access.region()!=null && region!=null && !region.startsWith(access.region())
                 && !access.region().startsWith(region)) ||
                 (access.event()!=null && event!=null && !access.event().equals(event))) {
-            throw new ApiProblem(org.springframework.http.HttpStatus.FORBIDDEN,"FORBIDDEN","筛选条件超出授权范围");
+            throw ApiProblem.forbidden(access.user(), "筛选条件超出授权范围");
         }
         String receiver=payload.path("receiver").asText(access.user());
         if (receiver.isBlank()||receiver.length()>100) throw ApiProblem.invalid("接收方无效");
@@ -61,7 +61,16 @@ class OutputWorkflow {
             if (!prior.get(0).equals(serialized)) throw RecordWorkflow.conflict("同号输出请求参数发生变化");
             return status(access,no);
         }
-        var list=records.collect(access,filter,5000);
+        var rawList = records.collect(access, filter, 5000);
+        var list = rawList.stream().map(node -> {
+            if (node instanceof com.fasterxml.jackson.databind.node.ObjectNode obj && obj.hasNonNull("media_name")) {
+                var copy = obj.deepCopy();
+                copy.put("media_ref", "/api/v1/records/" + copy.path("record_id").asLong()
+                        + "/versions/" + copy.path("version_no").asInt() + "/media");
+                return (JsonNode) copy;
+            }
+            return node;
+        }).toList();
         try {
             db.update("INSERT INTO output_request(requester,request_no,filter,created_at) VALUES (?,?,?,?)",
                     access.user(),no,serialized,DeliverySettings.now());
@@ -74,7 +83,7 @@ class OutputWorkflow {
                     VALUES (?,?,?,?,'READY',0)
                     """,access.user(),no,start/SIZE+1,settings.encode(list.subList(start,Math.min(start+SIZE,list.size()))));
         }
-        settings.event(access.user(),"OUTPUT_SNAPSHOT",no,Map.of("count",list.size()));
+        settings.event(access.user(),"OUTPUT_SNAPSHOT",no,no,"SUCCESS",Map.of("count",list.size(),"receiver",receiver));
         return status(access,no);
     }
 
@@ -155,7 +164,8 @@ class OutputWorkflow {
                 UPDATE output_batch SET state=?,failure_reason=? WHERE requester=? AND request_no=? AND batch_no=?
                 """,next,reason,access.user(),no,number);
         settings.event(access.user(),"OUTPUT_"+operation.toUpperCase(java.util.Locale.ROOT),no+"/"+number,
-                Map.of("state",next));
+                no,operation.equals("fail")?"FAILED":"SUCCESS",
+                reason==null?Map.of("state",next):Map.of("state",next,"reason",reason));
         return status(access,no);
     }
 

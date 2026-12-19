@@ -27,16 +27,17 @@ class IterationTwoApi {
     private final DeliverySettings settings;
     private final TextCodec codec;
     private final ObjectMapper json;
+    private final AuditService audit;
 
     IterationTwoApi(CourseAuth auth,DatabaseIntake database,IngestService ingest,RecordWorkflow workflow,
-                    OutputWorkflow outputs,DeliverySettings settings,TextCodec codec,ObjectMapper json) {
+                    OutputWorkflow outputs,DeliverySettings settings,TextCodec codec,ObjectMapper json,AuditService audit) {
         this.auth=auth;this.database=database;this.ingest=ingest;this.workflow=workflow;
-        this.outputs=outputs;this.settings=settings;this.codec=codec;this.json=json;
+        this.outputs=outputs;this.settings=settings;this.codec=codec;this.json=json;this.audit=audit;
     }
 
     @PostMapping("/ingest/database")
     ResponseEntity<?> importDatabase(@RequestHeader(HttpHeaders.AUTHORIZATION) String bearer,@RequestBody JsonNode input) {
-        auth.requireAdmin(bearer);
+        var admin = auth.require(bearer, "ADMIN");
         String no=DeliverySettings.required(input,"request_no",64);
         var after=input.path("after_id"); var limit=input.path("limit");
         if ((!after.isMissingNode()&&(!after.isIntegralNumber()||!after.canConvertToLong()))
@@ -45,6 +46,8 @@ class IterationTwoApi {
         var items=database.read(after.asLong(0),limit.asInt(100));
         if (items.isEmpty()) return ok(Map.of("count",0,"next_after_id",after.asLong(0)));
         var batch=ingest.submit(Actor.ADMIN,no,items);
+        audit.record(admin.user(), "INGEST_SUBMIT", no, no, "SUCCESS",
+                Map.of("channel", "DATABASE", "total_count", items.size(), "replay", batch.replay()));
         return response(HttpStatus.ACCEPTED,Map.of("request_no",no,"count",items.size(),"status",batch.status(),
                 "next_after_id",items.get(items.size()-1).path("source_id").asLong()));
     }
@@ -95,13 +98,49 @@ class IterationTwoApi {
 
     @GetMapping("/records/{id}/versions/{version}/media")
     ResponseEntity<ByteArrayResource> media(@RequestHeader(HttpHeaders.AUTHORIZATION) String bearer,
+                                    @RequestHeader(name = HttpHeaders.RANGE, required = false) String rangeHeader,
                                     @PathVariable long id,@PathVariable int version) {
-        var file=workflow.media(reader(bearer),id,version);
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType(file.mime()))
+        var access = auth.require(bearer, "ADMIN", "MANAGER", "ANALYST", "REQUESTER");
+        var file = workflow.media(access, id, version);
+        audit.record(access.user(), "MEDIA_ACCESS", id + "/v" + version, null, "SUCCESS",
+                Map.of("file_name", file.name(), "role", access.role(), "range", rangeHeader != null));
+        byte[] all = file.data();
+        var mediaType = MediaType.parseMediaType(file.mime());
+        String disposition = ContentDisposition.inline().filename(file.name()).build().toString();
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=") && all.length > 0) {
+            String spec = rangeHeader.substring(6).split(",", 2)[0].trim();
+            String[] bounds = spec.split("-", -1);
+            if (bounds.length == 2) {
+                try {
+                    long start = bounds[0].isEmpty() ? Math.max(0, all.length - Long.parseLong(bounds[1])) : Long.parseLong(bounds[0]);
+                    long end = bounds[1].isEmpty() || bounds[0].isEmpty() ? all.length - 1 : Math.min(all.length - 1, Long.parseLong(bounds[1]));
+                    if (start >= 0 && start <= end && end < all.length) {
+                        byte[] slice = java.util.Arrays.copyOfRange(all, (int) start, (int) end + 1);
+                        return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
+                                .contentType(mediaType)
+                                .contentLength(slice.length)
+                                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                                .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + all.length)
+                                .header("X-Content-Type-Options", "nosniff")
+                                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                                .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
+                                .body(new ByteArrayResource(slice));
+                    }
+                    return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                            .header(HttpHeaders.CONTENT_RANGE, "bytes */" + all.length)
+                            .build();
+                } catch (NumberFormatException ignored) {
+                    // Fall through to full response on malformed range.
+                }
+            }
+        }
+        return ResponseEntity.ok().contentType(mediaType)
+                .contentLength(all.length)
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .header("X-Content-Type-Options","nosniff")
                 .header(HttpHeaders.CACHE_CONTROL,"private, no-store")
-                .header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.inline().filename(file.name()).build().toString())
-                .body(new ByteArrayResource(file.data()));
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
+                .body(new ByteArrayResource(all));
     }
 
     @PostMapping("/archive/run")

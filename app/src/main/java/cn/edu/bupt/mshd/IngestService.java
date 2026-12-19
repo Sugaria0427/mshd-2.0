@@ -303,6 +303,7 @@ class IngestService {
         }
         filter(params, "source_code", "[0-9]{3}", "SUBSTRING(r.business_code, 27, 3)", where, args);
         filter(params, "carrier_code", "[0-9]", "SUBSTRING(r.business_code, 30, 1)", where, args);
+        filter(params, "major_code", "[1-5]", "SUBSTRING(r.business_code, 31, 1)", where, args);
         filter(params, "disaster_type_code", "[0-9]{3}", "SUBSTRING(r.business_code, 31, 3)", where, args);
         filter(params, "indicator_code", "[0-9]{3}", "SUBSTRING(r.business_code, 34, 3)", where, args);
         filter(params, "quality_status", "有效|待校核", "v.quality_status", where, args);

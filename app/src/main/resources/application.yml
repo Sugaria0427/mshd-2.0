@@ -24,3 +24,6 @@ mshd:
   regions: ../../region_code(1).xls
   live-days: 30
   admin-username: course-admin
+  backup-dir: ./backups
+  backup-delay-ms: 900000
+  backup-initial-delay-ms: 900000

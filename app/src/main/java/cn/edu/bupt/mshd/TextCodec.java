@@ -80,6 +80,85 @@ class TextCodec {
         };
     }
 
+    Map<String, Object> catalog(long dictionaryVersion) {
+        var labels = overridesLookup.apply(dictionaryVersion);
+        var sources = new java.util.TreeMap<String, String>(SOURCES);
+        var carriers = new java.util.TreeMap<String, String>(CARRIERS);
+        var subtypes = new java.util.LinkedHashMap<String, List<Map<String, String>>>();
+        var indicators = new java.util.LinkedHashMap<String, List<Map<String, Object>>>();
+
+        labels.forEach((key, value) -> {
+            if (key.startsWith("source:")) sources.put(key.substring(7), value);
+            else if (key.startsWith("carrier:")) carriers.put(key.substring(8), value);
+        });
+
+        for (String major : List.of("1", "2", "3", "4", "5")) {
+            List<String> rawSubs = TYPES.get(major);
+            List<Map<String, String>> subList = new ArrayList<>();
+            for (int i = 0; i < rawSubs.size(); i++) {
+                String code = major + String.format("%02d", i + 1);
+                String name = labels.getOrDefault("type:" + code, rawSubs.get(i));
+                subList.add(Map.of("code", code, "name", name, "major", major));
+            }
+            subtypes.put(major, subList);
+
+            List<Indicator> rawInds = INDICATORS.get(major);
+            List<Map<String, Object>> indList = new ArrayList<>();
+            for (int i = 0; i < rawInds.size(); i++) {
+                Indicator ind = rawInds.get(i);
+                String indCode = String.format("%03d", i + 1);
+                String name = labels.getOrDefault("indicator:" + major + indCode, ind.name());
+                var row = new java.util.LinkedHashMap<String, Object>();
+                row.put("code", indCode);
+                row.put("name", name);
+                row.put("kind", ind.kind().name());
+                row.put("units", ind.units().stream().sorted().toList());
+                row.put("default_unit", ind.defaultUnit());
+                indList.add(row);
+            }
+            indicators.put(major, indList);
+        }
+
+        var out = new java.util.LinkedHashMap<String, Object>();
+        out.put("version", dictionaryVersion);
+        out.put("region_count", regions.size());
+        out.put("sources", sources);
+        out.put("carriers", carriers);
+        out.put("majors", new java.util.TreeMap<>(MAJORS));
+        out.put("subtypes", subtypes);
+        out.put("indicators", indicators);
+        out.put("levels", List.of("无", "轻微", "中等", "严重", "特别严重"));
+        return out;
+    }
+
+    Map<String, Object> inspect(String code, String value, String unit, String description,
+                                OffsetDateTime receivedAt, long dictionaryVersion, String classifiedCarrier) {
+        String effectiveCarrier = classifiedCarrier;
+        if (effectiveCarrier == null && code != null && code.length() == 36 && code.matches("[0-9]{36}")) {
+            String c = code.substring(29, 30);
+            if (!"0".equals(c) && CARRIERS.containsKey(c)) {
+                effectiveCarrier = c;
+            }
+        }
+        Validation v = check(code, value, unit, description, receivedAt, dictionaryVersion, effectiveCarrier);
+        var out = new java.util.LinkedHashMap<String, Object>();
+        out.put("business_code", code);
+        out.put("dictionary_version", dictionaryVersion);
+        out.put("status", v.decoded() == null ? "失败" : (v.errors().isEmpty() ? "有效" : "待校核"));
+        out.put("decoded", v.decoded());
+        out.put("errors", v.errors());
+        if (v.decoded() != null) {
+            out.put("region_parts", regions.parts(v.decoded().regionCode()));
+            out.put("segments", Map.of(
+                    "region", code.substring(0, 12),
+                    "quake_time", code.substring(12, 26),
+                    "source", code.substring(26, 29),
+                    "carrier", code.substring(29, 30),
+                    "disaster", code.substring(30, 36)));
+        }
+        return out;
+    }
+
     Validation check(String code, String value, String unit, String description, OffsetDateTime receivedAt,
                      long dictionaryVersion, String classifiedCarrier) {
         if (code == null || code.length() != 36) {

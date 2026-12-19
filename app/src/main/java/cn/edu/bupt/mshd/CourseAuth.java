@@ -54,7 +54,7 @@ class CourseAuth {
             (admin ? !equal(password, inputPassword) : user == null || !user.enabled() ||
                 !equal(user.passwordHash(), derive(inputPassword, user.passwordHash().split(":", 2)[0])))) {
             String auditUser = safeUser.isEmpty() ? "anonymous" : safeUser.substring(0, Math.min(safeUser.length(), 40));
-            settings.event(auditUser, "LOGIN_FAILED", "auth", Map.of("reason", "invalid_credentials"));
+            settings.event(auditUser, "LOGIN_FAILED", "auth", null, "FAILED", Map.of("reason", "invalid_credentials"));
             throw ApiProblem.unauthorized();
         }
         String role = admin ? "ADMIN" : user.role();
@@ -63,7 +63,7 @@ class CourseAuth {
             String claims = json.writeValueAsString(Map.of("sub", safeUser, "role", role, "revision", revision, "exp",
                     Instant.now().getEpochSecond() + SESSION_SECONDS));
             String token = JWT_HEADER + "." + encode(claims);
-            settings.event(safeUser, "LOGIN_OK", role, Map.of("role", role));
+            settings.event(safeUser, "LOGIN_OK", role, null, "SUCCESS", Map.of("role", role));
             return Map.of("token", token + "." + sign(token), "token_type", "Bearer", "expires_in", SESSION_SECONDS,
                           "role", role, "username", safeUser);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
@@ -91,7 +91,7 @@ class CourseAuth {
     Access require(String bearer, String... roles) {
         Access access = resolve(bearer);
         if (!java.util.Arrays.asList(roles).contains(access.role())) {
-            throw new ApiProblem(HttpStatus.FORBIDDEN,"FORBIDDEN","当前角色无操作权限");
+            throw ApiProblem.forbidden(access.user(), "当前角色无操作权限");
         }
         return access;
     }
@@ -163,7 +163,18 @@ class CourseAuth {
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, user, hash, role, regionVal, eventVal, enabled, rev);
         }
-        settings.event(operator, "ACCOUNT", user, Map.of("role", role, "region", region, "event", event, "enabled", enabled));
+        Map<String, Object> beforeState = prior == null ? Map.of() : Map.of(
+                "role", prior.role(),
+                "region_prefix", prior.region() == null ? "" : prior.region(),
+                "event_code", prior.event() == null ? "" : prior.event(),
+                "enabled", prior.enabled());
+        Map<String, Object> afterState = Map.of(
+                "role", role,
+                "region_prefix", region,
+                "event_code", event,
+                "enabled", enabled);
+        settings.event(operator, "ACCOUNT", user, null, "SUCCESS",
+                Map.of("before", beforeState, "after", afterState));
     }
 
     List<Map<String,Object>> accounts() {
@@ -188,7 +199,7 @@ class CourseAuth {
             return (region == null || code.startsWith(region)) && (event == null || code.startsWith(event));
         }
         void check(String code) {
-            if (!permits(code)) throw new ApiProblem(HttpStatus.FORBIDDEN,"FORBIDDEN","灾情超出授权范围");
+            if (!permits(code)) throw ApiProblem.forbidden(user, "灾情超出授权范围");
         }
     }
 

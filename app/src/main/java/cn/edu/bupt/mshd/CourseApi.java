@@ -23,11 +23,13 @@ class CourseApi {
     private final CourseAuth auth;
     private final IngestService service;
     private final SpreadsheetImport spreadsheets;
+    private final AuditService audit;
 
-    CourseApi(CourseAuth auth, IngestService service, SpreadsheetImport spreadsheets) {
+    CourseApi(CourseAuth auth, IngestService service, SpreadsheetImport spreadsheets, AuditService audit) {
         this.auth = auth;
         this.service = service;
         this.spreadsheets = spreadsheets;
+        this.audit = audit;
     }
 
     @GetMapping("/health")
@@ -45,8 +47,10 @@ class CourseApi {
     ResponseEntity<ApiEnvelope> ingest(@RequestHeader(name = "X-MSHD-Key", required = false) String key,
                                        @RequestBody JsonNode input) {
         auth.requireProvider(key);
-        return accepted(Actor.PROVIDER,
-                service.submit(Actor.PROVIDER, input.path("request_no").textValue(), input.path("items")));
+        var result = service.submit(Actor.PROVIDER, input.path("request_no").textValue(), input.path("items"));
+        audit.record("provider", "INGEST_SUBMIT", result.requestNo(), result.requestNo(), "SUCCESS",
+                Map.of("channel", "API", "total_count", result.totalCount(), "replay", result.replay()));
+        return accepted(Actor.PROVIDER, result);
     }
 
     @PostMapping(path = "/ingest/requests/excel", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -55,7 +59,12 @@ class CourseApi {
                                        @RequestParam("request_no") String requestNo,
                                        @RequestParam("file") MultipartFile file) {
         BatchCaller caller = auth.requireBatchOperator(bearer, key);
-        return accepted(caller, service.submit(caller, requestNo, spreadsheets.read(file)));
+        var result = service.submit(caller, requestNo, spreadsheets.read(file));
+        String actorName = caller.access() != null ? caller.access().user() : "provider";
+        audit.record(actorName, "INGEST_SUBMIT", result.requestNo(), result.requestNo(), "SUCCESS",
+                Map.of("channel", "SPREADSHEET", "file_name", java.util.Objects.toString(file.getOriginalFilename(), ""),
+                        "total_count", result.totalCount(), "replay", result.replay()));
+        return accepted(caller, result);
     }
 
     @GetMapping("/ingest/requests")
