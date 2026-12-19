@@ -213,6 +213,88 @@ def accept_two(base, admin_password, provider_key):
     assert any(e["action"] == "LOGIN_OK" for e in events)
     print("A07 审评缺陷回归：非可加统计口径、MANAGER范围导入、统一异常信封、脱敏审计事件", flush=True)
 
+    # A08: Iteration 3 & full-requirement acceptance (M11 Audit, M12 Backup/Restore, Requester Media Range,
+    # Server Overview/Map/Distributions, Region 5-level Cascade, Codec Inspect, XLSX Export, Dict Rollback)
+    provs = call(base, "/regions/children?parent=", admin)
+    assert any(p["code"] == "63" for p in provs), provs
+    villages = call(base, "/regions/children?parent=632626200", admin)
+    assert any(v["code"] == "632626200206" for v in villages), villages
+    searched = call(base, "/regions/search?q=%E6%9E%9C%E6%B4%9B%E6%96%B0%E6%9D%91", admin)
+    assert any(r["code"] == "632626200206" for r in searched), searched
+
+    inspected = call(base, "/codec/inspect", admin, method="POST", payload={
+        "region_code": "632626200206", "quake_time": "2021-05-22T02:04:00",
+        "source_code": "101", "carrier_code": "0", "disaster_type_code": "302",
+        "indicator_code": "001", "description": "500平方米"
+    })
+    assert inspected["business_code"] == AREA and inspected["status"] == "有效"
+
+    # Non-numeric degree distribution & overview/map server summaries
+    deg_code = AREA[:30] + "203002"
+    call(base, "/ingest/requests", provider, method="POST", expected=202, payload={
+        "request_no": "ITER3-DEG-01",
+        "items": [{"line_no": 1, "business_code": deg_code, "description": "严重"}],
+    })
+    assert batch_result(base, "ITER3-DEG-01", provider)[0] == 200
+    ov = call(base, "/overview?mode=all", admin)
+    assert ov["valid_count"] >= 5 and len(ov["by_major"]) >= 2
+    map_v3 = call(base, "/map?mode=all", admin)
+    assert any(p["code"] == "63" and p["total"] >= 5 for p in map_v3["province_summary"])
+    st_v3 = call(base, "/statistics?mode=all&group_by=source", admin)
+    assert any(d["disaster_type"] == "203" and d["counts"].get("严重", 0) >= 1 for d in st_v3["distributions"])
+
+    # Requester authorized media_ref + HTTP Range 206
+    call(base, "/outputs", receiver, method="POST", expected=201, payload={
+        "request_no": "SNAP-MEDIA-01", "filter": {"mode": "all", "carrier_code": "1"}
+    })
+    media_batch = call(base, "/outputs/SNAP-MEDIA-01/batches/1", receiver)
+    media_ref = media_batch["records"][0]["media_ref"]
+    assert media_ref.startswith("/api/v1/records/") and media_ref.endswith("/media")
+    with urlopen(Request(base + media_ref, headers={**receiver, "Range": "bytes=0-7"})) as resp:
+        assert resp.status == 206 and resp.read() == PNG[:8]
+
+    # Standard decoded XLSX export
+    with urlopen(Request(base + "/api/v1/records/export?mode=all&format=xlsx", headers=admin)) as resp:
+        xlsx_bytes = resp.read()
+        assert resp.status == 200 and xlsx_bytes[:2] == b"PK"
+
+    # Dictionary rollback to v1
+    rb = call(base, "/dictionaries/rollback", admin, method="POST", payload={"target_version": 1})
+    assert rb["active_version"] == 1
+    assert call(base, "/dictionaries/current", admin)["version"] == 1
+
+    # M11 Audit search & ACCESS_DENIED capture
+    call(base, "/audit/events", analyst, expected=403)
+    audit_denied = call(base, "/audit/events?action=ACCESS_DENIED&result=DENIED", admin)
+    assert audit_denied["total"] >= 1
+    audit_ingest = call(base, "/audit/events?request_no=ITER3-DEG-01", admin)
+    assert audit_ingest["total"] >= 1 and audit_ingest["items"][0]["action"] == "INGEST_SUBMIT"
+
+    # M12 Backup -> Verify -> Mutate -> Restore -> Tamper Abort
+    bk = call(base, "/backups", admin, method="POST", expected=201, payload={"note": "e2e-iter3"})
+    bk_id = bk["backup_id"]
+    assert bk["status"] == "SUCCESS" and len(bk["checksum"]) == 64 and bk["media_count"] >= 1
+    bk_catalog = call(base, "/backups", admin)
+    assert bk_catalog["last_successful_backup"]["backup_id"] == bk_id and bk_catalog["latest_rpo_seconds"] >= 0
+    ver = call(base, f"/backups/{bk_id}/verify", admin, method="POST", payload={})
+    assert ver["verified"] is True and ver["diff_count"] == 0
+
+    call(base, "/policy", admin, method="PUT", payload={"live_days": 88})
+    restored_job = call(base, f"/backups/{bk_id}/restore", admin, method="POST", payload={})
+    assert restored_job["verify_result"] == "PASSED" and restored_job["status"] == "COMPLETED"
+    assert call(base, "/policy", admin)["live_days"] == 60
+
+    # Tamper with backup snapshot on disk -> restore must abort with 409 & preserve live data
+    snap_path = Path(bk["location"]) / "snapshot.json"
+    snap_path.write_text(snap_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    ver_bad = call(base, f"/backups/{bk_id}/verify", admin, method="POST", payload={})
+    assert ver_bad["verified"] is False and ver_bad["diff_count"] >= 1
+    bad_restore_status, bad_restore_body = request(base, f"/backups/{bk_id}/restore", method="POST", data=b"{}",
+                                                   headers={**admin, "Content-Type": "application/json"})
+    assert bad_restore_status == 409 and bad_restore_body["code"] == "BACKUP_CORRUPTED"
+    assert len(call(base, "/restores", admin)) >= 2
+    print("A08 第 3 迭代闭环验收：地区5级级联、编解码助手、受灾程度分布、REQUESTER媒体Range、XLSX导出、字典回退、M11审计与M12备份恢复核验", flush=True)
+
 
 def source_fixture(java, jar, root):
     with ZipFile(jar) as archive:
@@ -255,7 +337,9 @@ def main():
         base=f"http://127.0.0.1:{port}"
         log=root/"service.log"
         with log.open("wb") as stream:
-            process=subprocess.Popen([opts.java,"-jar",str(jar),f"--server.port={port}", f"--mshd.regions={regions}"],
+            process=subprocess.Popen([opts.java,"-jar",str(jar),f"--server.port={port}",
+                                      f"--mshd.regions={regions}",
+                                      f"--mshd.backup-dir={root / 'backups'}"],
                                      cwd=root,env=env,stdout=stream,stderr=subprocess.STDOUT)
             try:
                 for _ in range(150):

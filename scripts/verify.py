@@ -88,7 +88,8 @@ def run_perf_baseline(java_exe: str, jar: Path, regions: Path, workers: int, tot
         log = Path(tmp) / "perf-service.log"
         with log.open("wb") as stream:
             proc = subprocess.Popen(
-                [java_exe, "-jar", str(jar), f"--server.port={port}", f"--mshd.regions={regions}"],
+                [java_exe, "-jar", str(jar), f"--server.port={port}",
+                 f"--mshd.regions={regions}", f"--mshd.backup-dir={Path(tmp) / 'backups'}"],
                 cwd=tmp, env=env, stdout=stream, stderr=subprocess.STDOUT,
             )
             try:
