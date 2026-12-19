@@ -1240,7 +1240,7 @@ async function loadAccountsView() {
         <td>${escapeHtml(a.region_prefix || "不限")}</td>
         <td class="code-cell">${escapeHtml(a.event_code || "不限")}</td>
         <td>${a.enabled ? '<span class="pill">启用</span>' : '<span class="pill danger">已停用</span>'}</td>
-        <td><button type="button" class="btn ghost sm" data-edit-acc="${idx}">编辑</button></td>
+        <td>${a.role === "ADMIN" ? '<span class="muted">引导管理员</span>' : `<button type="button" class="btn ghost sm" data-edit-acc="${idx}">编辑</button>`}</td>
       </tr>`).join("");
     tbody.querySelectorAll("button[data-edit-acc]").forEach(btn => {
       btn.addEventListener("click", () => {

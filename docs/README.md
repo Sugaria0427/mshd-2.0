@@ -18,6 +18,8 @@
 | 部署、试运行与回退规程 | [05-delivery/交付与试运行手册.md](05-delivery/交付与试运行手册.md) | 根 [README.md](../README.md) | `scripts/run-local.ps1` |
 | 全链路质量审评与缺陷跟踪账本 | [review/全链路质量审评与迭代报告.md](review/全链路质量审评与迭代报告.md) | Git 提交历史 | `python scripts/verify.py` |
 
+| 账号、会话和 M09 设计核查 | [review/账号系统设计核查与修复.md](review/账号系统设计核查与修复.md) | 账号生命周期、会话密钥与缺口 | 21 项 JUnit + `verify.py` |
+
 ## 阶段目录索引
 
 | 目录 | 阶段 | 收录内容 |

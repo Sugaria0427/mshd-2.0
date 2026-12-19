@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -32,6 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
     "mshd.regions=classpath:test-regions.csv",
     "mshd.admin-password=TestAdminPassword2026!",
     "mshd.provider-key=test-provider-key-2026-secret",
+    "mshd.jwt-secret=test-jwt-secret-2026-stable",
     "mshd.archive-delay-ms=3600000",
     "mshd.output-scan-ms=3600000"
 })
@@ -50,6 +52,24 @@ class ApiContractAndWorkflowTest {
 
     @Autowired
     private IngestService ingest;
+
+    @Autowired
+    private JdbcTemplate db;
+
+    @Autowired
+    private DeliverySettings settings;
+
+    @Test
+    @DisplayName("M09 回归：引导管理员持久化，重建认证组件后原 JWT 仍可验证")
+    void persistsBootstrapAdminAndKeepsSessionSignatureStableAcrossRestart() throws Exception {
+        String token = login("course-admin", ADMIN_PASS);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM practice_account WHERE username = ? AND account_role = 'ADMIN'",
+                Integer.class, "course-admin")).isEqualTo(1);
+
+        CourseAuth restarted = new CourseAuth("course-admin", ADMIN_PASS, PROVIDER_KEY,
+                "test-jwt-secret-2026-stable", json, db, settings);
+        assertThat(restarted.require("Bearer " + token, "ADMIN").role()).isEqualTo("ADMIN");
+    }
 
     @Test
     @DisplayName("DEF-02 回归：全站统一响应信封、Cache-Control 与异常映射")

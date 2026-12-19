@@ -22,7 +22,7 @@ class CourseAuth {
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
     private static final String JWT_HEADER = encode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}");
     private static final long SESSION_SECONDS = 7_200;
-    private final byte[] signingKey = new byte[32];
+    private final byte[] signingKey;
     private final String username;
     private final String password;
     private final String providerKey;
@@ -32,8 +32,9 @@ class CourseAuth {
 
     CourseAuth(@Value("${mshd.admin-username}") String username,
                @Value("${mshd.admin-password:}") String password,
-               @Value("${mshd.provider-key:}") String providerKey, ObjectMapper json,
-               JdbcTemplate db, DeliverySettings settings) {
+               @Value("${mshd.provider-key:}") String providerKey,
+               @Value("${mshd.jwt-secret:}") String jwtSecret,
+               ObjectMapper json, JdbcTemplate db, DeliverySettings settings) {
         if (password.length() < 12 || providerKey.length() < 16 || password.equals(providerKey)) {
             throw new IllegalArgumentException("请分别设置至少 12 位的 MSHD_ADMIN_PASSWORD 和至少 16 位的 MSHD_PROVIDER_KEY");
         }
@@ -43,22 +44,22 @@ class CourseAuth {
         this.json = json;
         this.db = db;
         this.settings = settings;
-        new SecureRandom().nextBytes(signingKey);
+        this.signingKey = stableSigningKey(jwtSecret, username, password, providerKey);
+        ensureBootstrapAccount();
     }
 
     Map<String, Object> login(String inputUser, String inputPassword) {
         String safeUser = inputUser == null ? "" : inputUser.strip();
-        boolean admin = equal(username, safeUser);
-        var user = admin ? null : find(safeUser);
+        var user = find(safeUser);
         if (inputPassword == null || inputPassword.length() > 128 ||
-            (admin ? !equal(password, inputPassword) : user == null || !user.enabled() ||
-                !equal(user.passwordHash(), derive(inputPassword, user.passwordHash().split(":", 2)[0])))) {
+            user == null || !user.enabled() ||
+                !equal(user.passwordHash(), derive(inputPassword, user.passwordHash().split(":", 2)[0]))) {
             String auditUser = safeUser.isEmpty() ? "anonymous" : safeUser.substring(0, Math.min(safeUser.length(), 40));
             settings.event(auditUser, "LOGIN_FAILED", "auth", null, "FAILED", Map.of("reason", "invalid_credentials"));
             throw ApiProblem.unauthorized();
         }
-        String role = admin ? "ADMIN" : user.role();
-        String revision = admin ? "bootstrap" : user.revision();
+        String role = user.role();
+        String revision = user.revision();
         try {
             String claims = json.writeValueAsString(Map.of("sub", safeUser, "role", role, "revision", revision, "exp",
                     Instant.now().getEpochSecond() + SESSION_SECONDS));
@@ -108,7 +109,6 @@ class CourseAuth {
             if (Instant.now().getEpochSecond() >= claims.path("exp").asLong()) throw ApiProblem.unauthorized();
             String sub = claims.path("sub").asText();
             String rev = claims.path("revision").asText();
-            if (username.equals(sub) && "bootstrap".equals(rev)) return new Access(sub,"ADMIN",null,null);
             var user = find(sub);
             if (user != null && user.enabled() && user.revision().equals(rev)) {
                 return new Access(sub,user.role(),user.region(),user.event());
@@ -117,6 +117,34 @@ class CourseAuth {
             // Invalid encoded claims are treated as an invalid login session.
         }
         throw ApiProblem.unauthorized();
+    }
+
+
+    private void ensureBootstrapAccount() {
+        Account prior = find(username);
+        if (prior != null) {
+            if (!"ADMIN".equals(prior.role())) {
+                throw new IllegalStateException("管理员引导账户已被占用：" + username);
+            }
+            return;
+        }
+        byte[] salt = new byte[18];
+        new SecureRandom().nextBytes(salt);
+        db.update("""
+                INSERT INTO practice_account(username, password_hash, account_role, enabled, revision)
+                VALUES (?, ?, 'ADMIN', TRUE, ?)
+                """, username, derive(password, ENCODER.encodeToString(salt)), java.util.UUID.randomUUID().toString());
+    }
+
+    private static byte[] stableSigningKey(String configured, String user, String password, String key) {
+        String material = configured == null || configured.isBlank()
+                ? "MSHD2.0/JWT/" + user + ":" + password + ":" + key
+                : configured.strip();
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(material.getBytes(StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("缺少 SHA-256 算法", e);
+        }
     }
 
     private Account find(String user) {

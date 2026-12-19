@@ -18,7 +18,7 @@
 | `MediaUpload.java` | M06 | 文件名编码一致性、扩展名与文件魔数签名校验、图片尺寸限制 |
 | `RecordWorkflow.java` | M03–M07 | 详情/历史、异常队列与补正、乐观锁纠错、媒体存取、定时/手动归档与恢复、地图与分口径统计 |
 | `OutputWorkflow.java` | M08 | 输出请求幂等、快照冻结、200 条分批拉取、确认/失败/重试状态机及 10 分钟超时扫描 |
-| `CourseAuth.java` | M09 | 管理员启动凭据校验、PBKDF2 密码哈希、HMAC-SHA256 短时 JWT 会话、角色与地区/事件权限 |
+| `CourseAuth.java` | M09 | 引导管理员持久化、PBKDF2 密码哈希、稳定 HMAC-SHA256 JWT 会话、角色与地区/事件权限 |
 | `DeliverySettings.java` | M10 | 实时窗口策略、字典版本发布/回退与快照缓存、基础操作事件写入（`practice_event`） |
 | `AuditService.java` | M11 | 多条件分页审计检索、越权拒绝自动留痕与脱敏审计 CSV 导出 |
 | `BackupService.java` | M12 | 计划/手动分离目录全量备份、SHA-256 校验清单、受控恢复、差异报告与 RPO/RTO 核验 |
@@ -36,6 +36,7 @@ Spring Boot 标准配置优先级：**命令行参数 (`--key=value`) > 进程�
 | `mshd.admin-username` | `MSHD_ADMIN_USERNAME` | `course-admin` | 启动引导管理员用户名 |
 | `mshd.admin-password` | `MSHD_ADMIN_PASSWORD` | 无（必填，≥12 字符） | 管理员密码，禁止与接入密钥相同 |
 | `mshd.provider-key` | `MSHD_PROVIDER_KEY` | 无（必填，≥16 字符） | 外部数据提供方 `X-MSHD-Key` 接入密钥 |
+| `mshd.jwt-secret` | `MSHD_JWT_SECRET` | 空（按启动凭据稳定派生） | JWT 稳定签名密钥，设置后重启不使会话失效 |
 | `mshd.live-days` | `MSHD_LIVE_DAYS` | `30` | 初始实时时间窗口天数（1–3650） |
 | `mshd.backup-dir` | `MSHD_BACKUP_DIR` | `./backups` | 独立备份存储目录（与主数据目录 `./data` 分离） |
 | `mshd.backup-delay-ms` | `MSHD_BACKUP_DELAY_MS` | `900000` | 计划全量备份周期间隔（默认 15 分钟，对应 NFR-04 RPO 目标） |
@@ -46,6 +47,7 @@ Spring Boot 标准配置优先级：**命令行参数 (`--key=value`) > 进程�
 ## API 响应与失败语义
 
 - **统一信封**：所有非二进制 JSON 接口返回 `{"request_id": "<uuid>", "code": "...", "message": "...", "data": ...}`，响应头包含 `Cache-Control: no-store`。
+- **账号生命周期**：首次启动用 `MSHD_ADMIN_PASSWORD` 创建持久化 `course-admin` 引导管理员。后续启动从 `practice_account` 读取其 PBKDF2 哈希，不再把管理员当作纯环境变量会话。普通账户由管理员通过 `/api/v1/accounts` 创建、停用和改权。JWT 默认 2 小时，`MSHD_JWT_SECRET` 用于跨重启保持签名稳定，账户 revision 变化会立即撤销旧会话。
 - **角色矩阵**：
   - `PROVIDER`（`X-MSHD-Key`）：API 批次接入、Excel 接入、查询自己提交的批次结果；
   - `ADMIN`：全部人员功能及账户、字典发布/回退、窗口、归档、数据库导入、M11 审计检索/导出与 M12 备份恢复核验；
