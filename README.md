@@ -1,0 +1,137 @@
+# MSHD 2.0 多源异构灾情数据管理系统
+
+《软件工程理论与实践》课程项目成品与全生命周期工程文档仓库。
+
+MSHD 2.0 是国家震情应急管理系统的子系统，核心目标是：**面向多源异构地震灾情数据，完成 36 位一体化编码的两级校验与语义解码、版本与时效全周期管理、条件查询、分口径统计分析与 34 省区离线矢量态势地图可视化，并按外部授权请求生成冻结快照分批输出。**
+
+---
+
+## 界面概览（v2.1.1）
+
+前端采用零外链、离线可用的同源 ES 模块与 SVG 可视化组件构建，围绕 8 个角色门控视图组织：态势总览、灾情列表（含 36 位编码五段解剖抽屉）、接入与异常校核、统计分析（显式区分 `SUM` 与 `MAX_AVG` 统计口径）、34 省区离线矢量态势地图、外部数据输出状态机、账户与角色管理、字典版本/时效窗口/审计日志。
+
+| 灾情态势总览 | 34 省区离线矢量态势地图 |
+|---|---|
+| ![灾情态势总览](docs/05-delivery/screenshots/ui-overview.png) | ![灾情态势地图](docs/05-delivery/screenshots/ui-map.png) |
+
+| 登录与 36 位编码结构示教 | 字典版本、时效策略与脱敏审计日志 |
+|---|---|
+| ![登录与编码结构](docs/05-delivery/screenshots/ui-login.png) | ![字典、时效与审计](docs/05-delivery/screenshots/ui-audit.png) |
+
+---
+
+## 当前能力与边界
+
+本项目采用增量迭代开发，当前仓库处于 **第 2 迭代完成 + 全链路质量审评修复 + 多视图前端升级（`v2.1.1`）** 状态：
+
+| 迭代 / 阶段 | 核心能力 | 当前状态 |
+|---|---|---|
+| **第 1 迭代** | API / Excel / CSV 文字灾情接入、36 位一体化编码校验与解码、批次结果与请求幂等、实时时间窗口查询、管理员登录 | 已实现并通过自动化验收 |
+| **第 2 迭代** | 只读数据库游标导入、图片/音视频/文本媒体上传与受控查看、异常队列补正与乐观锁版本纠错、定时/手动归档与恢复、经纬网坐标地图、分来源分类统计、外部输出快照与失败重试、角色与地区/事件范围权限、字典版本发布与时效窗口配置 | 已实现并通过自动化验收 |
+| **质量审评与前端升级（v2.1.1）** | 统一 API 响应信封与全局异常处理、非可加指标（震级/烈度/震源深度）`MAX_AVG` 口径修正、实时/归档互斥、批次并发锁、14 项 JUnit 5 单元/契约测试、多视图应急态势界面与离线 SVG 图表/地图 | 已闭环并完成浏览器实测 |
+| **第 3 迭代（非当前目标）** | M11 独立审计检索模块、M12 计划/手动备份恢复与一致性核验、外部 MySQL 生产部署与 50 并发 / 10 万条压测验收 | 仅保留概要设计规格，未纳入当前运行版本 |
+
+> **与实践平台 4.1 登记技术栈的差异说明**：课程实践平台 4.1 登记的目标选型为 `Spring Boot 3.2 + MyBatis-Plus + MySQL 8 + Vue 3`，本仓库实际运行形态为 `Spring Boot 3.2 + Spring JDBC + 嵌入式 H2 + 同源原生 ES 模块 Web 前端`。演进背景与工程取舍详见 [ADR-001](docs/adr/ADR-001-monolith-h2-and-native-web.md)。
+
+---
+
+## 环境要求与支持平台
+
+- **已验证平台**：Windows 11（PowerShell 5.1 / 7）
+- **Java**：JDK 17 及以上（Maven Wrapper 随仓附带，无需预装 Maven）
+- **Python**：3.10 及以上（用于执行聚合端到端验收与并发性能基线脚本）
+- **地区字典**：
+  - **开箱即用**：仓库内置轻量演示字典 [`app/src/test/resources/test-regions.csv`](app/src/test/resources/test-regions.csv)（涵盖青海玛多、四川汶川、北京东城等样例地区）。未提供外部全量字典时，启动脚本与验收脚本会自动回退到该文件。
+  - **全量课程字典**：课程提供的 110 MB `region_code(1).xls`（589,096 条 12 位行政区编码）因体积限制不纳入 Git 历史。将其放至仓库上级目录 `../region_code(1).xls`，或通过环境变量 `MSHD_REGIONS` / `--regions` 参数指定即可自动启用全量加载。
+
+---
+
+## 快速启动
+
+### 1. 构建并运行单元测试
+
+```powershell
+Set-Location app
+.\mvnw.cmd test package
+```
+
+> 若系统 `PATH` 中的 `java` 不可用或版本低于 17，请先设置 `$env:JAVA_HOME`（例如 `$env:JAVA_HOME = 'C:\path\to\jdk-17'`）。
+
+### 2. 启动本地服务
+
+回到仓库根目录，按 [`.env.example`](.env.example) 约定在当前进程注入凭据（密码至少 12 位，接入密钥至少 16 位，二者不得相同）并启动：
+
+```powershell
+$env:MSHD_ADMIN_PASSWORD = Read-Host '设置管理员密码（至少 12 位）'
+$env:MSHD_PROVIDER_KEY   = Read-Host '设置数据提供方接入密钥（至少 16 位）'
+.\scripts\run-local.ps1 -Port 8080
+```
+
+### 3. 快速体验步骤
+
+1. 检查健康接口：`http://127.0.0.1:8080/api/v1/health`，应返回 HTTP `200` 及 `"code": "OK"`。
+2. 浏览器访问 `http://127.0.0.1:8080/`，使用账号 `course-admin` 与刚才设置的密码登录。
+3. 进入左侧导航 **「接入与异常校核」**，点击 **下载样例 CSV** 并上传，随后可在 **「态势总览」**、**「灾情列表」**（点击单条记录展开 36 位编码五段解剖抽屉）与 **「统计分析」** 中查看解码与聚合结果。
+
+---
+
+## 聚合验证与性能基线
+
+仓库提供统一的自动化验证入口，依次执行 **JUnit 5 单元/契约测试（14 项） → Maven 打包 → 第 1 迭代端到端验收 → 第 2 迭代与评审缺陷回归验收**（均在临时隔离 H2 目录运行，不污染工作区）：
+
+```powershell
+python scripts/verify.py
+```
+
+常用参数：
+- `--skip-build`：跳过 Maven 测试与打包，直接验收现有 `app/target/mshd-core-2.0.0.jar`
+- `--perf`：额外执行本机并发查询基线（默认 20 线程 × 200 请求）
+- `--java <path>`：显式指定 `java` 可执行文件路径
+- `--regions <path>`：显式指定地区字典路径（`.xls` 或 `.csv`）
+
+---
+
+## 安全与数据边界
+
+- **禁止提交秘密**：管理员密码、接入密钥、外部只读源凭据均通过进程环境变量注入（见 [`.env.example`](.env.example)），严禁写入源码、配置文件或提交到 Git。
+- **运行数据与源码分离**：服务默认仅监听 `127.0.0.1`，H2 运行库保存在启动工作目录下的 `data/`（已由 [`.gitignore`](.gitignore) 忽略）。
+- **大文件不入库**：110 MB 地区字典 `*.xls`、`*.jar`、`*.zip` 交付包均不进入 Git 历史。
+
+---
+
+## 仓库目录与全过程文档导航
+
+所有课程与工程过程文档已按软件工程生命周期整理归档至 [`docs/`](docs/README.md)：
+
+```text
+mshd-2.0/
+├── README.md                 # 项目总览、界面展示、快速启动与文档导航
+├── AGENTS.md                 # 人与 Agent 共用的仓库治理宪法与业务不变量
+├── .env.example              # 环境变量键名与安全占位示例
+├── app/                      # Spring Boot 3.2 后端与离线原生 Web 前端（v2.1.1）
+│   └── README.md             # 应用子系统契约：模块映射、API、配置与失败语义
+├── scripts/                  # 聚合验证、本地启动与只读数据源样例建表脚本
+└── docs/                     # 全生命周期过程文档（唯一权威索引见 docs/README.md）
+    ├── README.md             # 文档地图与单一事实来源矩阵
+    ├── 00-project-brief/     # 课程原始实验项目需求书与 36 位编码表
+    ├── 01-requirements/      # 需求规格说明书（MD/DOCX）、基线 JSON、用例图与实践记录
+    ├── 02-architecture/      # 概要设计说明书（MD/DOCX）、架构/ER/部署图与低保真原型
+    ├── 03-detailed-design/   # 第 1/2 迭代详细设计、14 张 UML 图与 Python 参考验证实现
+    ├── 04-testing/           # 软件测试报告（实测度量）与平台下载故障取证记录
+    ├── 05-delivery/          # 交付与试运行手册、迭代验收记录与 v2.1.1 实测截图
+    ├── adr/                  # 架构决策记录（ADR-001 / ADR-002）
+    └── review/               # 对照课程第 3–9 章的全链路质量审评与缺陷闭环报告
+```
+
+| 目标 | 权威入口 |
+|---|---|
+| 查阅全过程文档目录与事实来源矩阵 | [docs/README.md](docs/README.md) |
+| 了解需求基线与功能/非功能验收标准 | [docs/01-requirements/MSHD2.0需求规格说明书.md](docs/01-requirements/MSHD2.0需求规格说明书.md) |
+| 了解架构选型、模块划分与 ER 模型 | [docs/02-architecture/MSHD2.0概要设计说明书.md](docs/02-architecture/MSHD2.0概要设计说明书.md) |
+| 查看第 1 / 第 2 迭代详细设计与 UML 图 | [docs/03-detailed-design/MSHD2.0详细设计说明书.md](docs/03-detailed-design/MSHD2.0详细设计说明书.md) · [第2迭代详细设计](docs/03-detailed-design/第2迭代详细设计.md) |
+| 查看应用模块边界、API 契约与配置优先级 | [app/README.md](app/README.md) |
+| 查阅软件测试计划、验收与性能实测报告 | [docs/04-testing/MSHD2.0软件测试报告.md](docs/04-testing/MSHD2.0软件测试报告.md) |
+| 查阅全链路质量审评与缺陷修复账本 | [docs/review/全链路质量审评与迭代报告.md](docs/review/全链路质量审评与迭代报告.md) |
+| 查阅架构决策记录（ADR） | [ADR-001](docs/adr/ADR-001-monolith-h2-and-native-web.md) · [ADR-002](docs/adr/ADR-002-coding-validation-and-statistics-invariants.md) |
+| 部署、试运行与回退操作 | [docs/05-delivery/交付与试运行手册.md](docs/05-delivery/交付与试运行手册.md) |
+| 遵守开发、评审、测试与 Git 规范 | [AGENTS.md](AGENTS.md) |
