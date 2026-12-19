@@ -1,13 +1,15 @@
-// MSHD 2.0 multi-view emergency disaster data management application
+// MSHD 2.0 v3.0 multi-view emergency disaster data management application
 import {
-  CARRIER_LABELS, PROVINCE_NAMES, ROLE_LABELS, api, apiJson, escapeHtml,
-  fetchMediaBlob, formatTime, indicatorLabel, session, sourceName, subtypeLabel,
-} from "./api.js?v=2.1.0";
+  CARRIER_LABELS, PROVINCE_NAMES, ROLE_LABELS, api, apiJson, catalogState,
+  downloadAuthorizedFile, escapeHtml, fetchMediaBlob, fetchMediaRefBlob,
+  formatTime, indicatorLabel, loadDictionaryCatalog, session, sourceName, subtypeLabel,
+} from "./api.js?v=3.0.0";
 import {
   formatGroupLabel, metricKeyOf, metricTitleOf, renderCategoryDonut,
   renderGroupedStatChart, renderRankedBars, renderTimelineChart,
-} from "./charts.js?v=2.1.0";
-import { SituationMap } from "./map-view.js?v=2.1.0";
+} from "./charts.js?v=3.0.0";
+import { SituationMap } from "./map-view.js?v=3.0.0";
+import { createOperationsController } from "./operations.js?v=3.0.0";
 
 const $ = (id) => document.getElementById(id);
 const PAGE_SIZE = 20;
@@ -17,17 +19,20 @@ const state = {
   ovMode: "all",
   recMode: "all",
   recRecent: "",
+  recMajor: "",
   recPage: 1,
   recTotal: 0,
   recSeq: 0,
   statsPayload: null,
-  statsRecords: [],
   selectedMetric: "",
   drawerRecord: null,
+  drawerVersions: [],
+  drawerViewingVersion: null,
   drawerMediaUrl: null,
   repairTarget: null,
   activeOutputNo: "",
-  auditEvents: [],
+  lastOutputBatch: null,
+  outMediaUrl: null,
   mapInstance: null,
 };
 
@@ -58,9 +63,93 @@ function hasRole(allowed) {
 
 function statusPill(text) {
   const cls = text === "待校核" || text === "部分成功" ? "warn"
-    : (text === "失败" || text === "全部失败" || text === "FAILED" ? "danger"
-      : (text === "已受理" || text === "SENT" ? "info" : ""));
+    : (text === "失败" || text === "全部失败" || text === "FAILED" || text === "ABORTED" || text === "DENIED" ? "danger"
+      : (text === "已受理" || text === "SENT" || text === "RUNNING" ? "info" : ""));
   return `<span class="pill ${cls}">${escapeHtml(text)}</span>`;
+}
+
+const ops = createOperationsController({
+  toast,
+  setAlert,
+  statusPill,
+  onSendToApiIngest: (code, desc) => {
+    switchView("ingest");
+    const apiTabBtn = $("ingest-tabs").querySelector('[data-tab="api"]');
+    if (apiTabBtn) apiTabBtn.click();
+    const form = $("api-ingest-form");
+    form.elements.request_no.value = newBatchId("API");
+    form.elements.items_json.value = JSON.stringify([
+      { line_no: 1, business_code: code, description: desc },
+    ], null, 2);
+    toast("已将组装编码填入开放 JSON 接口接入表单");
+  },
+  onAfterRestore: async () => {
+    await refreshDynamicDictionary();
+  },
+});
+
+// =========================================================================
+// Dynamic Dictionary Synchronization (FR-17 / NFR-08)
+// =========================================================================
+async function refreshDynamicDictionary() {
+  try {
+    await loadDictionaryCatalog();
+    $("dict-badge").textContent = `字典 v${catalogState.version}`;
+    syncFilterDropdowns();
+    ops.populateCodecSelects();
+  } catch (err) {
+    toast("同步编码字典失败：" + err.message, true);
+  }
+}
+
+function syncFilterDropdowns() {
+  const srcSel = $("rec-source-select");
+  const prevSrc = srcSel.value;
+  srcSel.innerHTML = `<option value="">全部来源</option>` + Object.entries(catalogState.sources)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(k)} · ${escapeHtml(v)}</option>`).join("");
+  srcSel.value = prevSrc;
+
+  const carSel = $("rec-carrier-select");
+  const prevCar = carSel.value;
+  carSel.innerHTML = `<option value="">全部载体</option>` + Object.entries(catalogState.carriers)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(k)} · ${escapeHtml(v)}</option>`).join("");
+  carSel.value = prevCar;
+
+  syncRecordSubtypeAndIndicator();
+}
+
+function syncRecordSubtypeAndIndicator() {
+  const major = state.recMajor;
+  const subSel = $("rec-subtype-select");
+  const indSel = $("rec-indicator-select");
+  const prevSub = subSel.value;
+  const prevInd = indSel.value;
+
+  const majorsToShow = major ? [major] : ["1", "2", "3", "4", "5"];
+  const subs = [];
+  for (const m of majorsToShow) {
+    for (const s of catalogState.subtypes[m] || []) {
+      subs.push(s);
+    }
+  }
+  subSel.innerHTML = `<option value="">全部子类</option>` + subs
+    .map(s => `<option value="${escapeHtml(s.code)}">${escapeHtml(s.code)} · ${escapeHtml(catalogState.majors[s.major] || "")} / ${escapeHtml(s.name)}</option>`).join("");
+  if (subs.some(s => s.code === prevSub)) subSel.value = prevSub;
+
+  const inds = new Map();
+  for (const m of majorsToShow) {
+    for (const i of catalogState.indicators[m] || []) {
+      const label = major ? `${i.code} · ${i.name}` : `${i.code} · ${i.name} (${catalogState.majors[m] || m})`;
+      if (!inds.has(i.code)) inds.set(i.code, label);
+      else if (!major) inds.set(i.code, `${i.code} · 多大类通用指标`);
+    }
+  }
+  indSel.innerHTML = `<option value="">全部指标</option>` + [...inds.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([code, label]) => `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`).join("");
+  if (inds.has(prevInd)) indSel.value = prevInd;
 }
 
 // =========================================================================
@@ -83,6 +172,7 @@ function signOut(reason = "") {
   session.username = "";
   closeDrawer();
   closeRepairModal();
+  ops.closeRegionPicker();
   $("app-shell").hidden = true;
   $("login-view").hidden = false;
   $("login-form").elements.password.value = "";
@@ -107,11 +197,14 @@ function switchView(targetView) {
   if (targetView === "overview") loadOverview();
   else if (targetView === "records") loadRecords(state.recPage);
   else if (targetView === "ingest") loadIngestDashboard();
+  else if (targetView === "codec") ops.loadCodecView();
   else if (targetView === "stats") loadStatistics();
   else if (targetView === "map") loadMapView();
   else if (targetView === "outputs") loadOutputsView();
   else if (targetView === "accounts") loadAccountsView();
   else if (targetView === "system") loadSystemView();
+  else if (targetView === "audit") ops.loadAuditView(1);
+  else if (targetView === "backups") ops.loadBackupsView();
 }
 
 $("login-form").addEventListener("submit", async (e) => {
@@ -132,8 +225,11 @@ $("login-form").addEventListener("submit", async (e) => {
     $("login-view").hidden = true;
     $("app-shell").hidden = false;
     $("upload-form").elements.request_no.value = newBatchId("WEB");
+    $("api-ingest-form").elements.request_no.value = newBatchId("API");
     $("db-import-form").elements.request_no.value = newBatchId("DB");
     $("out-create-form").elements.request_no.value = newBatchId("OUT");
+    loadApiMixedSample();
+    await refreshDynamicDictionary();
     if (session.role === "ADMIN") {
       api("/policy").then(p => { $("window-badge").textContent = `实时窗口 · ${p.live_days} 天`; }).catch(() => {});
     }
@@ -156,71 +252,43 @@ $("toggle-trace-btn").addEventListener("click", () => {
 });
 $("close-trace-btn").addEventListener("click", () => { $("trace-panel").hidden = true; });
 
-// =========================================================================
-// Helper: Fetch up to 200 records for visualization views
-// =========================================================================
-async function fetchSampleRecords(extraParams = {}) {
-  const params = new URLSearchParams({ size: "100", page: "1", ...extraParams });
-  const first = await api("/records?" + params.toString());
-  const all = [...(first.records || [])];
-  if (first.total > 100) {
-    params.set("page", "2");
-    const second = await api("/records?" + params.toString());
-    all.push(...(second.records || []));
-  }
-  return { total: first.total || 0, records: all };
-}
+// Region picker triggers
+$("rec-region-pick-btn").addEventListener("click", () => ops.openRegionPicker($("rec-region-input")));
+$("stats-region-pick-btn").addEventListener("click", () => ops.openRegionPicker($("stats-region-input")));
+$("map-region-pick-btn").addEventListener("click", () => ops.openRegionPicker($("map-region-input")));
 
 // =========================================================================
-// 1. Overview Dashboard
+// 1. Overview Dashboard (Exact Server-Side Aggregation)
 // =========================================================================
 async function loadOverview() {
   try {
-    const mode = state.ovMode;
-    const reqs = [
-      fetchSampleRecords({ mode }),
-      api("/map?mode=" + mode),
-      hasRole("ADMIN MANAGER") ? api("/ingest/exceptions") : Promise.resolve([]),
-    ];
-    const [{ total, records }, mapData, exceptions] = await Promise.all(reqs);
+    const ov = await api("/overview?mode=" + encodeURIComponent(state.ovMode));
+    $("kpi-valid").textContent = String(ov.valid_count ?? 0);
+    $("kpi-total-foot").textContent = `当前视图总计 ${ov.total_count ?? 0} 条（已归档 ${ov.archived_count ?? 0} 条）`;
+    $("kpi-review").textContent = String(ov.review_count ?? 0);
+    $("kpi-exceptions").textContent = String(ov.exception_count ?? 0);
+    $("kpi-provinces").textContent = String(ov.province_count ?? 0);
+    $("kpi-sources-foot").textContent = `覆盖数据源 ${ov.source_count ?? 0} 个`;
+    $("kpi-mapped").textContent = String(ov.mapped_count ?? 0);
 
-    const validCount = records.filter(r => r.quality_status === "有效").length;
-    const reviewCount = records.filter(r => r.quality_status === "待校核").length;
-    const provs = new Set(records.map(r => (r.region_code || "").slice(0, 2)).filter(Boolean));
-    const srcs = new Set(records.map(r => r.source_code).filter(Boolean));
-
-    $("kpi-valid").textContent = String(validCount);
-    $("kpi-total-foot").textContent = `当前视图总计 ${total} 条（实时/归档切换）`;
-    $("kpi-review").textContent = String(reviewCount);
-    $("kpi-exceptions").textContent = String(exceptions.length);
-    $("kpi-provinces").textContent = String(provs.size);
-    $("kpi-sources-foot").textContent = `覆盖数据源 ${srcs.size} 个`;
-    $("kpi-mapped").textContent = String((mapData.features || []).length);
-
-    updateExceptionBadge(exceptions.length);
-    renderCategoryDonut($("ov-donut"), records);
-
-    const srcCounts = new Map();
-    for (const r of records) {
-      const k = r.source_code || "未知";
-      srcCounts.set(k, (srcCounts.get(k) || 0) + 1);
-    }
+    updateExceptionBadge(ov.exception_count ?? 0);
+    renderCategoryDonut($("ov-donut"), ov.by_major || []);
     renderRankedBars(
       $("ov-sources"),
-      [...srcCounts.entries()].sort((a, b) => b[1] - a[1]).map(([code, count]) => ({
-        label: `${sourceName(code)} (${code})`,
-        count,
+      (ov.by_source || []).map(s => ({
+        label: `${s.source_name || sourceName(s.source_code)} (${s.source_code})`,
+        count: s.count,
       })),
       "当前范围无数据源记录"
     );
+    renderTimelineChart($("ov-timeline"), ov.by_day || []);
 
-    renderTimelineChart($("ov-timeline"), records);
-
+    const latest = ov.latest_records || [];
     const tbody = $("ov-latest-rows");
-    if (!records.length) {
+    if (!latest.length) {
       tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">暂无灾情记录，可在「接入与异常校核」导入样例</td></tr>`;
     } else {
-      tbody.innerHTML = records.slice(0, 6).map(r => `
+      tbody.innerHTML = latest.map(r => `
         <tr class="clickable-row" data-rid="${r.record_id}">
           <td>${escapeHtml(r.region_name || r.region_code)}<small>${escapeHtml(formatTime(r.quake_time))}</small></td>
           <td>${escapeHtml(r.major_name + " / " + r.subtype_name)}<small>${escapeHtml(r.indicator_name)}</small></td>
@@ -257,16 +325,28 @@ $("kpi-go-map").addEventListener("click", () => switchView("map"));
 $("ov-go-list").addEventListener("click", () => switchView("records"));
 
 // =========================================================================
-// 2. Records List View
+// 2. Records List View (Full FR-10 Filters + 5 Major Categories + Export)
 // =========================================================================
-function buildRecordQuery(targetPage) {
+function buildRecordFilterParams() {
   const form = $("filter-form");
   const params = new URLSearchParams();
   params.set("mode", state.recMode);
   if (state.recMode === "live" && state.recRecent) params.set("recent", state.recRecent);
+  if (state.recMajor) params.set("major_code", state.recMajor);
   for (const [k, v] of new FormData(form)) {
-    if (String(v).trim()) params.set(k, String(v).trim());
+    const val = String(v).trim();
+    if (!val) continue;
+    if ((k === "effective_from" || k === "effective_to") && val.length === 16) {
+      params.set(k, val + ":00");
+    } else {
+      params.set(k, val);
+    }
   }
+  return params;
+}
+
+function buildRecordQuery(targetPage) {
+  const params = buildRecordFilterParams();
   params.set("page", String(targetPage));
   params.set("size", String(PAGE_SIZE));
   return params;
@@ -287,7 +367,8 @@ async function loadRecords(targetPage = 1) {
     const modeLabel = state.recMode === "live"
       ? (state.recRecent ? `最近 ${state.recRecent}` : "实时窗口")
       : (state.recMode === "archive" ? "仅归档" : "全部（含归档）");
-    $("rec-summary").textContent = `当前筛选：${modeLabel} · 共匹配 ${data.total} 条记录 · 第 ${data.page} 页`;
+    const majorLabel = state.recMajor ? ` · ${catalogState.majors[state.recMajor] || ("大类 " + state.recMajor)}` : "";
+    $("rec-summary").textContent = `当前筛选：${modeLabel}${majorLabel} · 共匹配 ${data.total} 条记录 · 第 ${data.page} 页`;
     $("rec-page-info").textContent = `共 ${data.total} 条 · 第 ${data.page} / ${Math.max(1, Math.ceil(data.total / PAGE_SIZE))} 页`;
 
     const tbody = $("rec-rows");
@@ -318,6 +399,15 @@ async function loadRecords(targetPage = 1) {
   }
 }
 
+$("rec-major-bar").addEventListener("click", (e) => {
+  const btn = e.target.closest(".major-pill");
+  if (!btn) return;
+  state.recMajor = btn.dataset.major || "";
+  $("rec-major-bar").querySelectorAll(".major-pill").forEach(b => b.classList.toggle("active", b === btn));
+  syncRecordSubtypeAndIndicator();
+  loadRecords(1);
+});
+
 $("rec-quick-bar").addEventListener("click", (e) => {
   const btn = e.target.closest(".pill-btn");
   if (!btn) return;
@@ -328,12 +418,40 @@ $("rec-quick-bar").addEventListener("click", (e) => {
 });
 
 $("filter-form").addEventListener("submit", (e) => { e.preventDefault(); loadRecords(1); });
-$("filter-reset-btn").addEventListener("click", () => { $("filter-form").reset(); loadRecords(1); });
+$("filter-reset-btn").addEventListener("click", () => {
+  $("filter-form").reset();
+  state.recMajor = "";
+  $("rec-major-bar").querySelectorAll(".major-pill").forEach(b => b.classList.toggle("active", b.dataset.major === ""));
+  syncRecordSubtypeAndIndicator();
+  loadRecords(1);
+});
 $("rec-prev").addEventListener("click", () => loadRecords(state.recPage - 1));
 $("rec-next").addEventListener("click", () => loadRecords(state.recPage + 1));
 
+$("export-rec-csv").addEventListener("click", async () => {
+  try {
+    const params = buildRecordFilterParams();
+    params.set("format", "csv");
+    await downloadAuthorizedFile("/records/export?" + params.toString(), "MSHD2.0-灾情解码表.csv");
+    toast("已开始下载解码 CSV 表格");
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("export-rec-xlsx").addEventListener("click", async () => {
+  try {
+    const params = buildRecordFilterParams();
+    params.set("format", "xlsx");
+    await downloadAuthorizedFile("/records/export?" + params.toString(), "MSHD2.0-灾情解码表.xlsx");
+    toast("已开始下载解码 Excel 表格（编码列已锁定文本格式）");
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
 // =========================================================================
-// 3. Ingest & Exception Queue View
+// 3. Ingest & Exception Queue View (Excel + Batch Media + API Demo + DB)
 // =========================================================================
 $("ingest-tabs").addEventListener("click", (e) => {
   const btn = e.target.closest(".tab-btn");
@@ -465,15 +583,33 @@ $("upload-form").addEventListener("submit", async (e) => {
   }
 });
 
-// Auto-extract 36-digit business_code when selecting a media file
-$("media-form").elements.file.addEventListener("change", (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const m = file.name.match(/^([0-9]{36})\./);
-  if (m) {
-    $("media-form").elements.business_code.value = m[1];
-    toast("已从文件名自动识别 36 位业务编码");
+// Multi-file media preview & batch upload
+$("media-files-input").addEventListener("change", (e) => {
+  const files = [...(e.target.files || [])];
+  const wrap = $("media-queue-wrap");
+  const tbody = $("media-queue-rows");
+  if (!files.length) { wrap.hidden = true; return; }
+  if (files.length === 1) {
+    const m = files[0].name.match(/^([0-9]{36})\./);
+    if (m) {
+      $("media-form").elements.business_code.value = m[1];
+      toast("已从文件名自动识别 36 位业务编码");
+    }
+  } else {
+    $("media-form").elements.business_code.value = "";
   }
+  tbody.innerHTML = files.map((file, idx) => {
+    const m = file.name.match(/^([0-9]{36})\./);
+    const code = m ? m[1] : "";
+    const carrier = code ? (CARRIER_LABELS[code[29]] || code[29]) : "文件名缺 36 位码";
+    return `<tr data-mq-idx="${idx}">
+      <td>${escapeHtml(file.name)}</td>
+      <td class="code-cell">${escapeHtml(code || "—")}</td>
+      <td>${escapeHtml(carrier)}</td>
+      <td data-mq-status>${code ? '<span class="pill info">待上传</span>' : '<span class="pill danger">命名不规范</span>'}</td>
+    </tr>`;
+  }).join("");
+  wrap.hidden = false;
 });
 
 $("fill-maduo-coord").addEventListener("click", () => {
@@ -486,29 +622,110 @@ $("fill-maduo-coord").addEventListener("click", () => {
 $("media-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.currentTarget;
+  const files = [...(form.elements.files.files || [])];
+  if (!files.length) {
+    setAlert("media-status", "请至少选择一个媒体文件", true);
+    return;
+  }
+  const f = Object.fromEntries(new FormData(form));
+  const coords = {};
+  if (f.longitude || f.latitude || f.coordinate_source) {
+    if (!f.longitude || !f.latitude || !f.coordinate_source) {
+      setAlert("media-status", "经度、纬度与坐标来源须同时填写", true);
+      return;
+    }
+    coords.longitude = Number(f.longitude);
+    coords.latitude = Number(f.latitude);
+    coords.coordinate_source = f.coordinate_source.trim();
+  }
+
   const btn = form.querySelector("button[type=submit]");
   btn.disabled = true;
-  setAlert("media-status", "正在上传媒体并执行魔数签名校验…");
-  try {
-    const f = Object.fromEntries(new FormData(form));
-    const meta = { business_code: f.business_code.trim() };
-    if (f.longitude || f.latitude || f.coordinate_source) {
-      if (!f.longitude || !f.latitude || !f.coordinate_source) {
-        throw new Error("经度、纬度与坐标来源须同时填写");
-      }
-      meta.longitude = Number(f.longitude);
-      meta.latitude = Number(f.latitude);
-      meta.coordinate_source = f.coordinate_source.trim();
+  setAlert("media-status", `正在依次上传 ${files.length} 个媒体文件并执行魔数校验…`);
+  let okCount = 0;
+  let reviewCount = 0;
+  let failCount = 0;
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const rowStatus = $("media-queue-rows").querySelector(`tr[data-mq-idx="${i}"] [data-mq-status]`);
+    const match = file.name.match(/^([0-9]{36})\./);
+    const code = files.length === 1 && f.business_code?.trim()
+      ? f.business_code.trim()
+      : (match ? match[1] : "");
+    if (!code) {
+      failCount++;
+      if (rowStatus) rowStatus.innerHTML = `<span class="pill danger">失败：文件名非 36 位编码</span>`;
+      continue;
     }
-    const body = new FormData();
-    body.set("file", form.elements.file.files[0]);
-    body.set("metadata", JSON.stringify(meta));
-    const res = await api("/media", { method: "POST", body });
-    setAlert("media-status", `上传成功：记录 #${res.record_id}（v${res.version_no}），状态：${res.result}`);
-    form.reset();
+    try {
+      const body = new FormData();
+      body.set("file", file);
+      body.set("metadata", JSON.stringify({ business_code: code, ...coords }));
+      const res = await api("/media", { method: "POST", body });
+      if (res.result === "待校核") reviewCount++;
+      else okCount++;
+      if (rowStatus) rowStatus.innerHTML = `${statusPill(res.result)} <small>#${res.record_id} v${res.version_no}</small>`;
+    } catch (err) {
+      failCount++;
+      if (rowStatus) rowStatus.innerHTML = `<span class="pill danger">失败</span> <small>${escapeHtml(err.message)}</small>`;
+    }
+  }
+  setAlert("media-status",
+    `批量上传完成：共 ${files.length} 个文件，有效 ${okCount}，待校核 ${reviewCount}，失败 ${failCount}。`,
+    failCount > 0 && okCount === 0 && reviewCount === 0);
+  btn.disabled = false;
+  loadIngestDashboard();
+});
+
+// JSON API Ingest Demo Tab
+function loadApiMixedSample() {
+  const form = $("api-ingest-form");
+  form.elements.request_no.value = newBatchId("API");
+  form.elements.items_json.value = JSON.stringify([
+    { line_no: 1, business_code: "632626200206202105220204001010302001", description: "500平方米" },
+    { line_no: 2, business_code: "632626200206202105220204001010203002", description: "严重" },
+    { line_no: 3, business_code: "632626200206202105220204001010203001", description: "500平方米" },
+    { line_no: 4, business_code: "63262620020620210522020400101030200", description: "300平方米" },
+  ], null, 2);
+}
+
+$("api-load-mixed-btn").addEventListener("click", () => {
+  loadApiMixedSample();
+  toast("已载入混合校验样例（有效 + 程度 + 单位待校核 + 截断隔离）");
+});
+
+$("api-ingest-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const btn = form.querySelector("button[type=submit]");
+  btn.disabled = true;
+  $("api-ingest-detail").hidden = true;
+  setAlert("api-ingest-status", "正在调用 POST /api/v1/ingest/requests 并轮询终态…");
+  try {
+    const key = form.elements.provider_key.value.trim();
+    const reqNo = form.elements.request_no.value.trim();
+    const items = JSON.parse(form.elements.items_json.value);
+    const headers = { "X-MSHD-Key": key };
+    let res = await apiJson("/ingest/requests", "POST", { request_no: reqNo, items }, { headers, skipAuth: true });
+    for (let i = 0; res.status !== "已完成" && i < 45; i++) {
+      await new Promise(r => setTimeout(r, 320));
+      res = await api("/ingest/requests/" + encodeURIComponent(reqNo), { headers, skipAuth: true });
+    }
+    const valid = res.success_count - res.review_count;
+    setAlert("api-ingest-status",
+      `开放接口批次 ${reqNo} 完成：共 ${res.total_count} 条，有效 ${valid}，待校核 ${res.review_count}，隔离 ${res.failed_count}（同号再点可验证幂等重放）。`);
+    $("api-ingest-rows").innerHTML = (res.items || []).map(it => `
+      <tr>
+        <td>${it.line_no}</td>
+        <td class="code-cell">${escapeHtml(it.business_code || "—")}</td>
+        <td>${statusPill(it.result)}</td>
+        <td>${it.record_id ? `#${it.record_id} v${it.version_no}` : "—"}</td>
+        <td>${(it.errors || []).map(x => `${escapeHtml(x.segment)}：${escapeHtml(x.reason)}`).join("；") || "通过"}</td>
+      </tr>`).join("");
+    $("api-ingest-detail").hidden = false;
     loadIngestDashboard();
   } catch (err) {
-    setAlert("media-status", err.message, true);
+    setAlert("api-ingest-status", err.message, true);
   } finally {
     btn.disabled = false;
   }
@@ -534,7 +751,7 @@ $("db-import-form").addEventListener("submit", async (e) => {
 });
 
 // =========================================================================
-// 4. Statistics & Analytics View
+// 4. Statistics & Analytics View (SUM + MAX_AVG + DISTRIBUTION + Drilldown)
 // =========================================================================
 async function loadStatistics() {
   const form = $("stats-filter-form");
@@ -544,21 +761,17 @@ async function loadStatistics() {
   }
   const groupBy = params.get("group_by") || "source";
   try {
-    const [statsData, recSnap] = await Promise.all([
+    const mapParams = new URLSearchParams({ mode: params.get("mode") || "all", quality_status: "有效" });
+    if (params.get("region_prefix")) mapParams.set("region_prefix", params.get("region_prefix"));
+    const [statsData, mapSummary] = await Promise.all([
       api("/statistics?" + params.toString()),
-      fetchSampleRecords({
-        mode: params.get("mode") || "all",
-        ...(params.get("region_prefix") ? { region_prefix: params.get("region_prefix") } : {}),
-        quality_status: "有效",
-      }),
+      api("/map?" + mapParams.toString()),
     ]);
     state.statsPayload = statsData;
-    state.statsRecords = recSnap.records;
 
     $("stats-basis-banner").innerHTML =
-      `<strong>统计口径：</strong>${escapeHtml(statsData.basis)}　｜　<strong>更新时间：</strong>${escapeHtml(formatTime(statsData.as_of))}`;
+      `<strong>统计口径：</strong>${escapeHtml(statsData.basis)}　｜　<strong>有效样本：</strong>${statsData.total_valid_records ?? 0} 条　｜　<strong>更新时间：</strong>${escapeHtml(formatTime(statsData.as_of))}`;
 
-    // Build metric selector pills
     const rows = statsData.data || [];
     const metrics = new Map();
     for (const r of rows) {
@@ -584,29 +797,43 @@ async function loadStatistics() {
 
     renderGroupedStatChart($("stats-bar-chart"), metrics.get(state.selectedMetric)?.rows || [], groupBy);
 
-    // Province distribution bars
-    const provCounts = new Map();
-    for (const r of recSnap.records) {
-      const c2 = (r.region_code || "").slice(0, 2);
-      if (!c2) continue;
-      provCounts.set(c2, (provCounts.get(c2) || 0) + 1);
-    }
+    // Server-side province coverage bars (zero 200-row truncation)
     renderRankedBars(
       $("stats-prov-bars"),
-      [...provCounts.entries()].sort((a, b) => b[1] - a[1]).map(([c2, count]) => ({
-        label: `${PROVINCE_NAMES[c2] || ("省码 " + c2)} (${c2})`,
-        count,
+      (mapSummary.province_summary || []).map(p => ({
+        label: `${PROVINCE_NAMES[p.code] || ("省码 " + p.code)} (${p.code})`,
+        count: p.total,
       })),
       "当前筛选下无省级行政区记录"
     );
 
-    renderCrossTable(rows, groupBy);
+    renderCrossTable(rows, groupBy, params);
+    renderDistributions(statsData.distributions || [], groupBy, params);
   } catch (err) {
     toast("加载统计分析失败：" + err.message, true);
   }
 }
 
-function renderCrossTable(rows, groupBy) {
+function drillDownToRecords({ mode, regionPrefix, sourceCode, disasterTypeCode, indicatorCode }) {
+  $("filter-form").reset();
+  state.recMode = mode || "all";
+  state.recRecent = "";
+  state.recMajor = disasterTypeCode ? disasterTypeCode[0] : "";
+  $("rec-major-bar").querySelectorAll(".major-pill").forEach(b => b.classList.toggle("active", b.dataset.major === state.recMajor));
+  $("rec-quick-bar").querySelectorAll(".pill-btn").forEach(b =>
+    b.classList.toggle("active", b.dataset.mode === state.recMode && !b.dataset.recent));
+  syncRecordSubtypeAndIndicator();
+  const f = $("filter-form").elements;
+  if (regionPrefix) f.region_prefix.value = regionPrefix;
+  if (sourceCode) f.source_code.value = sourceCode;
+  if (disasterTypeCode) f.disaster_type_code.value = disasterTypeCode;
+  if (indicatorCode) f.indicator_code.value = indicatorCode;
+  f.quality_status.value = "有效";
+  toast("已溯源跳转至参与聚合的有效灾情明细");
+  switchView("records");
+}
+
+function renderCrossTable(rows, groupBy, activeParams) {
   const thead = $("stats-cross-head");
   const tbody = $("stats-cross-body");
   if (!rows.length) {
@@ -615,7 +842,6 @@ function renderCrossTable(rows, groupBy) {
     return;
   }
   const sources = [...new Set(rows.map(r => r.source))].sort();
-  // Group rows by (group, disaster_type, indicator, unit, aggregation)
   const matrix = new Map();
   for (const r of rows) {
     const rk = `${r.group}|${r.disaster_type}|${r.indicator}|${r.unit}|${r.aggregation}`;
@@ -635,9 +861,11 @@ function renderCrossTable(rows, groupBy) {
     <th>聚合口径</th>
     ${sources.map(s => `<th>${escapeHtml(sourceName(s))}<small>来源 ${escapeHtml(s)}</small></th>`).join("")}
     <th>单位</th>
+    <th>溯源</th>
   </tr>`;
 
-  tbody.innerHTML = [...matrix.values()].map(entry => `
+  const entries = [...matrix.values()];
+  tbody.innerHTML = entries.map((entry, idx) => `
     <tr>
       ${showGroupCol ? `<td><strong>${escapeHtml(formatGroupLabel(groupBy, entry.group))}</strong></td>` : ""}
       <td><strong>${escapeHtml(subtypeLabel(entry.type))}</strong><small>${escapeHtml(indicatorLabel(entry.type, entry.indicator))} (${entry.type}/${entry.indicator})</small></td>
@@ -651,21 +879,82 @@ function renderCrossTable(rows, groupBy) {
         return `<td><strong>${cell.value}</strong><small>样本 ${cell.record_count} 条</small></td>`;
       }).join("")}
       <td>${escapeHtml(entry.unit)}</td>
+      <td><button type="button" class="btn ghost sm" data-drill-idx="${idx}">溯源明细</button></td>
     </tr>`).join("");
+
+  tbody.querySelectorAll("button[data-drill-idx]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const entry = entries[Number(btn.dataset.drillIdx)];
+      const regPrefix = ["province", "city", "county"].includes(groupBy)
+        ? entry.group
+        : (activeParams.get("region_prefix") || "");
+      drillDownToRecords({
+        mode: activeParams.get("mode") || "all",
+        regionPrefix: regPrefix,
+        sourceCode: groupBy === "source" ? entry.group : "",
+        disasterTypeCode: entry.type,
+        indicatorCode: entry.indicator,
+      });
+    });
+  });
+}
+
+function renderDistributions(distributions, groupBy, activeParams) {
+  const host = $("stats-dist-grid");
+  if (!distributions.length) {
+    host.innerHTML = `<div class="empty-cell">当前筛选条件下暂无受灾程度或非数值枚举指标分布</div>`;
+    return;
+  }
+  host.innerHTML = distributions.map((d, idx) => {
+    const chips = Object.entries(d.counts || {}).map(([label, cnt]) =>
+      `<span class="pill ${label === "特别严重" || label === "严重" ? "danger" : (label === "中等" ? "warn" : "info")}">${escapeHtml(label)}：${cnt} 条</span>`
+    ).join("");
+    return `<article class="dist-card">
+      <div class="dist-card-head">
+        <div>
+          <strong>${escapeHtml(subtypeLabel(d.disaster_type))} · ${escapeHtml(indicatorLabel(d.disaster_type, d.indicator))}</strong>
+          <small class="muted" style="display:block">${escapeHtml(formatGroupLabel(groupBy, d.group))} · ${escapeHtml(sourceName(d.source))}（共 ${d.record_count} 条）</small>
+        </div>
+        <button type="button" class="link-btn" data-dist-drill="${idx}">明细 →</button>
+      </div>
+      <div class="dist-chips">${chips}</div>
+    </article>`;
+  }).join("");
+  host.querySelectorAll("button[data-dist-drill]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const d = distributions[Number(btn.dataset.distDrill)];
+      drillDownToRecords({
+        mode: activeParams.get("mode") || "all",
+        regionPrefix: ["province", "city", "county"].includes(groupBy) ? d.group : (activeParams.get("region_prefix") || ""),
+        sourceCode: d.source,
+        disasterTypeCode: d.disaster_type,
+        indicatorCode: d.indicator,
+      });
+    });
+  });
 }
 
 $("stats-filter-form").addEventListener("submit", (e) => { e.preventDefault(); loadStatistics(); });
 
 $("export-stats-csv").addEventListener("click", () => {
   const rows = state.statsPayload?.data || [];
-  if (!rows.length) { toast("暂无可导出的统计数据", true); return; }
-  const header = ["分组", "来源码", "来源名称", "灾情类别", "指标", "聚合口径", "统计值", "最小值", "均值", "单位", "样本数"];
+  const dists = state.statsPayload?.distributions || [];
+  if (!rows.length && !dists.length) { toast("暂无可导出的统计数据", true); return; }
+  const header = ["分组", "来源码", "来源名称", "灾情类别", "指标", "聚合口径", "统计值/分布", "最小值", "均值", "单位", "样本数"];
   const lines = [header.join(",")];
   for (const r of rows) {
     lines.push([
       r.group, r.source, sourceName(r.source), subtypeLabel(r.disaster_type),
       indicatorLabel(r.disaster_type, r.indicator), r.aggregation,
       r.value, r.min_value ?? "", r.avg_value ?? "", r.unit, r.record_count ?? 1,
+    ].map(v => `"${String(v).replaceAll('"', '""')}"`).join(","));
+  }
+  for (const d of dists) {
+    const distText = Object.entries(d.counts || {}).map(([k, v]) => `${k}:${v}`).join("; ");
+    lines.push([
+      d.group, d.source, sourceName(d.source), subtypeLabel(d.disaster_type),
+      indicatorLabel(d.disaster_type, d.indicator), "DISTRIBUTION",
+      distText, "", "", "分布", d.record_count ?? 1,
     ].map(v => `"${String(v).replaceAll('"', '""')}"`).join(","));
   }
   const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
@@ -678,7 +967,7 @@ $("export-stats-csv").addEventListener("click", () => {
 });
 
 // =========================================================================
-// 5. Situation Map View
+// 5. Situation Map View (Server-Side Province Coverage + Verified Pins)
 // =========================================================================
 async function loadMapView() {
   if (!state.mapInstance) {
@@ -700,31 +989,19 @@ async function loadMapView() {
     if (String(v).trim()) params.set(k, String(v).trim());
   }
   try {
-    const [mapData, recSnap] = await Promise.all([
-      api("/map?" + params.toString()),
-      fetchSampleRecords(Object.fromEntries(params)),
-    ]);
-    state.mapInstance.render(mapData, recSnap.records);
+    const mapData = await api("/map?" + params.toString());
+    state.mapInstance.render(mapData);
 
-    const provMap = new Map();
-    for (const r of recSnap.records) {
-      const c2 = (r.region_code || "").slice(0, 2);
-      if (!c2) continue;
-      const cur = provMap.get(c2) || { total: 0, mapped: 0 };
-      cur.total++;
-      if (r.latitude != null && r.longitude != null) cur.mapped++;
-      provMap.set(c2, cur);
-    }
-
+    const provListData = mapData.province_summary || [];
     $("map-matched").textContent = String(mapData.matched_count || 0);
     $("map-pinned").textContent = String((mapData.features || []).length);
     $("map-unmapped").textContent = String(mapData.unmapped_count || 0);
-    $("map-prov-count").textContent = String(provMap.size);
-    $("map-as-of").textContent = `数据快照时间：${formatTime(mapData.as_of)}（仅带坐标记录绘制点位）`;
+    $("map-prov-count").textContent = String(provListData.length);
+    $("map-as-of").textContent = `数据快照时间：${formatTime(mapData.as_of)}（服务端全量统计；仅带坐标记录绘制点位）`;
 
     const pinList = $("map-pin-list");
     if (!(mapData.features || []).length) {
-      pinList.innerHTML = `<li class="muted">当前无带经纬度坐标的记录。<br>可在「接入与异常校核 → 多媒体附件与坐标接入」上传带坐标记录点亮地图。</li>`;
+      pinList.innerHTML = `<li class="muted">当前无带经纬度坐标的记录。<br>可在「接入与异常校核 → 多媒体批量上传」上传带坐标记录点亮地图。</li>`;
     } else {
       pinList.innerHTML = mapData.features.map(f => {
         const [lon, lat] = f.geometry.coordinates;
@@ -740,12 +1017,12 @@ async function loadMapView() {
     }
 
     const provList = $("map-prov-list");
-    if (!provMap.size) {
+    if (!provListData.length) {
       provList.innerHTML = `<li class="muted">暂无行政区覆盖数据</li>`;
     } else {
-      provList.innerHTML = [...provMap.entries()].sort((a, b) => b[1].total - a[1].total).map(([c2, st]) => `
-        <li class="entity-item" data-prov-jump="${c2}">
-          <div><strong>${escapeHtml(PROVINCE_NAMES[c2] || ("省码 " + c2))}</strong><small>精确坐标 ${st.mapped} / 缺坐标 ${st.total - st.mapped}</small></div>
+      provList.innerHTML = provListData.map(st => `
+        <li class="entity-item" data-prov-jump="${escapeHtml(st.code)}">
+          <div><strong>${escapeHtml(PROVINCE_NAMES[st.code] || ("省码 " + st.code))}</strong><small>精确坐标 ${st.mapped} / 缺坐标 ${st.unmapped}</small></div>
           <strong>${st.total} 条</strong>
         </li>`).join("");
       provList.querySelectorAll("li[data-prov-jump]").forEach(li => {
@@ -769,7 +1046,7 @@ $("map-zoom-in").addEventListener("click", () => state.mapInstance?.zoom(0.75));
 $("map-zoom-out").addEventListener("click", () => state.mapInstance?.zoom(1.33));
 
 // =========================================================================
-// 6. External Data Outputs View
+// 6. External Data Outputs View (with Authorized media_ref Preview & JSON Download)
 // =========================================================================
 async function loadOutputsView() {
   try {
@@ -840,15 +1117,21 @@ async function handleOutputAction(no, bno, act) {
   try {
     if (act === "fetch") {
       const res = await api(base);
+      state.lastOutputBatch = { requestNo: no, batchNo: bno, payload: res };
       $("out-payload-title").textContent = `快照 ${no} 第 ${bno} 批数据（${res.record_count} 条）`;
-      $("out-payload-rows").innerHTML = (res.records || []).slice(0, 50).map(r => `
+      $("out-media-preview").hidden = true;
+      const rows = $("out-payload-rows");
+      rows.innerHTML = (res.records || []).slice(0, 50).map((r, idx) => `
         <tr>
           <td class="code-cell">${escapeHtml(r.business_code)}</td>
           <td>${escapeHtml(r.region_name)}</td>
           <td>${escapeHtml(r.subtype_name + " / " + r.indicator_name)}</td>
-          <td>${escapeHtml([r.indicator_value, r.unit].filter(Boolean).join(" "))}</td>
-          <td>v${r.version_no}</td>
+          <td>${escapeHtml([r.indicator_value, r.unit].filter(Boolean).join(" ") || "—")}<small>v${r.version_no}</small></td>
+          <td>${r.media_ref ? `<button type="button" class="btn ghost sm" data-out-media="${idx}">查看载体</button>` : "—"}</td>
         </tr>`).join("");
+      rows.querySelectorAll("button[data-out-media]").forEach(btn => {
+        btn.addEventListener("click", () => previewOutputMedia(res.records[Number(btn.dataset.outMedia)]));
+      });
       $("out-payload-box").hidden = false;
       toast(`已拉取第 ${bno} 批（${res.record_count} 条）`);
     } else if (act === "fail") {
@@ -864,6 +1147,41 @@ async function handleOutputAction(no, bno, act) {
   }
 }
 
+async function previewOutputMedia(record) {
+  const box = $("out-media-preview");
+  if (state.outMediaUrl) { URL.revokeObjectURL(state.outMediaUrl); state.outMediaUrl = null; }
+  box.hidden = false;
+  box.innerHTML = `<div class="muted">正在经鉴权拉取载体引用 ${escapeHtml(record.media_ref)}…</div>`;
+  try {
+    const blob = await fetchMediaRefBlob(record.media_ref);
+    const url = URL.createObjectURL(blob);
+    state.outMediaUrl = url;
+    if (blob.type.startsWith("image/")) {
+      box.innerHTML = `<img src="${url}" alt="授权输出载体"><small class="muted">${escapeHtml(record.media_name)} (${escapeHtml(record.media_ref)})</small>`;
+    } else if (blob.type.startsWith("audio/")) {
+      box.innerHTML = `<audio src="${url}" controls></audio><small class="muted">${escapeHtml(record.media_name)}</small>`;
+    } else if (blob.type.startsWith("video/")) {
+      box.innerHTML = `<video src="${url}" controls></video><small class="muted">${escapeHtml(record.media_name)}</small>`;
+    } else {
+      box.innerHTML = `<pre>${escapeHtml(await blob.text())}</pre><small class="muted">${escapeHtml(record.media_name)}</small>`;
+    }
+  } catch (err) {
+    box.innerHTML = `<div class="alert error">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+$("download-out-json").addEventListener("click", () => {
+  if (!state.lastOutputBatch) return;
+  const { requestNo, batchNo, payload } = state.lastOutputBatch;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `MSHD2.0-${requestNo}-batch-${batchNo}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
 $("out-create-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.currentTarget;
@@ -871,8 +1189,9 @@ $("out-create-form").addEventListener("submit", async (e) => {
   try {
     const f = Object.fromEntries(new FormData(form));
     const filter = { mode: f.mode };
-    if (f.region_prefix.trim()) filter.region_prefix = f.region_prefix.trim();
-    if (f.quality_status) filter.quality_status = f.quality_status;
+    for (const k of ["region_prefix", "source_code", "carrier_code", "disaster_type_code", "quality_status"]) {
+      if (f[k] && String(f[k]).trim()) filter[k] = String(f[k]).trim();
+    }
     const payload = { request_no: f.request_no.trim(), filter };
     if (f.receiver.trim()) payload.receiver = f.receiver.trim();
     const res = await apiJson("/outputs", "POST", payload);
@@ -885,7 +1204,10 @@ $("out-create-form").addEventListener("submit", async (e) => {
   }
 });
 $("out-refresh-btn").addEventListener("click", loadOutputsView);
-$("close-out-payload").addEventListener("click", () => { $("out-payload-box").hidden = true; });
+$("close-out-payload").addEventListener("click", () => {
+  $("out-payload-box").hidden = true;
+  $("out-media-preview").hidden = true;
+});
 
 // =========================================================================
 // 7. Accounts & RBAC View (ADMIN)
@@ -949,45 +1271,57 @@ $("account-form").addEventListener("submit", async (e) => {
 $("acc-refresh-btn").addEventListener("click", loadAccountsView);
 
 // =========================================================================
-// 8. System: Dictionary, Policy & Audit View (ADMIN)
+// 8. Dictionary & Retention Policy View (ADMIN, with Rollback)
 // =========================================================================
 async function loadSystemView() {
   try {
-    const [policy, events] = await Promise.all([api("/policy"), api("/events?limit=100")]);
-    state.auditEvents = events;
+    const policy = await api("/policy");
     $("window-badge").textContent = `实时窗口 · ${policy.live_days} 天`;
-    $("policy-meta").textContent = `当前实时窗口：${policy.live_days} 天 ｜ 当前编码字典版本：v${policy.dictionary_version}`;
+    $("dict-badge").textContent = `字典 v${policy.dictionary_version}`;
+    $("policy-meta").textContent = `当前实时窗口：${policy.live_days} 天 ｜ 当前激活字典版本：v${policy.dictionary_version}`;
     $("policy-form").elements.live_days.value = policy.live_days;
+    $("dict-rollback-v1-btn").disabled = Number(policy.dictionary_version) === 1;
 
     const relBox = $("dict-releases");
     const rels = policy.releases || [];
-    relBox.innerHTML = rels.length
-      ? rels.map(r => `<span class="pill info">字典 v${r.version} · ${escapeHtml(formatTime(r.published_at))}</span>`).join("")
-      : `<span class="muted">当前运行内置基础字典 v1（尚未发布覆盖版本）</span>`;
-
-    renderAuditTable();
+    if (!rels.length) {
+      relBox.innerHTML = `<div class="release-card active"><div><strong>内置基础字典 v1（当前激活）</strong><div class="muted">包含 MSHD 2.0 全部标准来源、载体、灾情大类/子类与指标</div></div></div>`;
+    } else {
+      relBox.innerHTML = rels.map(r => {
+        const entries = (r.entries || []).map(it =>
+          `<span class="pill muted-pill">${escapeHtml(it.type)}:${escapeHtml(it.code)} → ${escapeHtml(it.label)}</span>`
+        ).join("");
+        return `<div class="release-card ${r.active ? "active" : ""}">
+          <div>
+            <strong>字典 v${r.version} ${r.active ? "（当前激活）" : ""}</strong>
+            <span class="muted"> · 基于 v${r.base_version ?? 1} · 发布于 ${escapeHtml(formatTime(r.published_at))}</span>
+            <div class="release-entries">${entries}</div>
+          </div>
+          <button type="button" class="btn ghost sm" data-dict-rollback="${r.version}" ${r.active ? "disabled" : ""}>切换 / 回退至此版本</button>
+        </div>`;
+      }).join("");
+      relBox.querySelectorAll("button[data-dict-rollback]").forEach(btn => {
+        btn.addEventListener("click", () => rollbackDictionary(Number(btn.dataset.dictRollback)));
+      });
+    }
   } catch (err) {
     toast("加载系统配置失败：" + err.message, true);
   }
 }
 
-function renderAuditTable() {
-  const filterAction = $("audit-filter").value;
-  const rows = filterAction ? state.auditEvents.filter(e => e.action === filterAction) : state.auditEvents;
-  const tbody = $("audit-rows");
-  if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">暂无匹配的审计事件</td></tr>`;
-    return;
+async function rollbackDictionary(targetVersion) {
+  setAlert("dict-status", "");
+  try {
+    const res = await apiJson("/dictionaries/rollback", "POST", { target_version: targetVersion });
+    setAlert("dict-status", `已将当前生效字典由 v${res.previous_version} 切换为 v${res.active_version}（历史记录保留原字典版本）。`);
+    await refreshDynamicDictionary();
+    await loadSystemView();
+  } catch (err) {
+    setAlert("dict-status", err.message, true);
   }
-  tbody.innerHTML = rows.map(ev => `
-    <tr>
-      <td>${escapeHtml(formatTime(ev.occurred_at))}</td>
-      <td><strong>${escapeHtml(ev.actor)}</strong></td>
-      <td><span class="pill ${ev.action === "LOGIN_FAILED" ? "danger" : "info"}">${escapeHtml(ev.action)}</span></td>
-      <td>${escapeHtml(ev.subject)}</td>
-      <td class="code-cell">${escapeHtml(JSON.stringify(ev.detail))}</td>
-    </tr>`).join("");
 }
+
+$("dict-rollback-v1-btn").addEventListener("click", () => rollbackDictionary(1));
 
 $("policy-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1020,19 +1354,19 @@ $("dict-form").addEventListener("submit", async (e) => {
   try {
     const f = Object.fromEntries(new FormData(form));
     const res = await apiJson("/dictionaries/releases", "POST", { entries: [f] });
-    setAlert("dict-status", `字典新版本 v${res.version} 发布成功（历史记录保留旧字典名称）。`);
+    setAlert("dict-status", `字典新版本 v${res.version} 发布成功（历史记录保留旧字典名称，前端筛选已同步刷新）。`);
     form.reset();
-    loadSystemView();
+    await refreshDynamicDictionary();
+    await loadSystemView();
   } catch (err) {
     setAlert("dict-status", err.message, true);
   }
 });
 
-$("audit-filter").addEventListener("change", renderAuditTable);
 $("sys-refresh-btn").addEventListener("click", loadSystemView);
 
 // =========================================================================
-// Global Detail Drawer (36-Digit Code Anatomy + Media + Versions + Correct)
+// Global Detail Drawer (with Historical Version Switch & Media Playback)
 // =========================================================================
 async function openDetailDrawer(recordId) {
   setAlert("drawer-op-status", "");
@@ -1044,86 +1378,108 @@ async function openDetailDrawer(recordId) {
       api(`/records/${recordId}/versions`),
     ]);
     state.drawerRecord = detail;
-    $("drawer-title").textContent = `灾情记录 #${detail.record_id} · v${detail.version_no}`;
-    $("drawer-sub").textContent = `${detail.region_name} · ${detail.major_name}/${detail.subtype_name} · ${detail.indicator_name}`;
-
-    // 5-segment 36-digit anatomy
-    const code = detail.business_code || "";
-    $("drawer-anatomy").innerHTML = `
-      <div class="seg seg-region"><code>${escapeHtml(code.slice(0, 12))}</code><span>地区码 · 12 位</span><em>${escapeHtml(detail.region_name)}</em></div>
-      <div class="seg seg-time"><code>${escapeHtml(code.slice(12, 26))}</code><span>发震时刻 · 14 位</span><em>${escapeHtml(formatTime(detail.quake_time))}</em></div>
-      <div class="seg seg-source"><code>${escapeHtml(code.slice(26, 29))}</code><span>来源码 · 3 位</span><em>${escapeHtml(detail.source_name)}</em></div>
-      <div class="seg seg-carrier"><code>${escapeHtml(code.slice(29, 30))}</code><span>载体码 · 1 位</span><em>${escapeHtml(detail.carrier_name)}</em></div>
-      <div class="seg seg-disaster"><code>${escapeHtml(code.slice(30, 36))}</code><span>灾情码 · 6 位</span><em>${escapeHtml(detail.subtype_name)} · ${escapeHtml(detail.indicator_name)}</em></div>`;
-
-    const coordsText = detail.latitude != null && detail.longitude != null
-      ? `${detail.longitude}°E, ${detail.latitude}°N（${detail.coordinate_source || "已标注"}）`
-      : "无精确坐标（仅行政区归属）";
-
-    $("drawer-attrs").innerHTML = [
-      ["数据状态", `${statusPill(detail.quality_status)} ${detail.archived ? '<span class="pill muted-pill">已归档</span>' : '<span class="pill info">活跃</span>'}`],
-      ["指标值与单位", `<strong>${escapeHtml([detail.indicator_value, detail.unit].filter(Boolean).join(" ") || "—")}</strong>`],
-      ["原始录入描述", escapeHtml(detail.original_description || "—")],
-      ["时效时间", `${escapeHtml(formatTime(detail.effective_at))}（依据：${escapeHtml(detail.effective_time_basis || "接收")}）`],
-      ["字典版本", `v${detail.dictionary_version || 1}`],
-      ["位置坐标", escapeHtml(coordsText)],
-      ["事件编号", `<code>${escapeHtml(detail.event_id || code.slice(0, 26))}</code>`],
-    ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
-
-    // Pre-fill correction form
-    const cf = $("drawer-correct-form").elements;
-    cf.indicator_value.value = detail.indicator_value || "";
-    cf.unit.value = detail.unit || "";
-    cf.reason.value = "";
-    $("drawer-restore-btn").hidden = !detail.archived;
-
-    // Render media preview
-    renderDrawerMedia(detail);
-
-    // Render version timeline
-    $("drawer-versions").innerHTML = (versions || []).map(v => {
-      const corr = v.correction;
-      const meta = corr
-        ? `纠错/补正 · 操作者：${escapeHtml(corr.operator || "—")} · 原因：${escapeHtml(corr.reason || "—")}`
-        : `原始报送 · 时效依据：${escapeHtml(v.effective_time_basis || "接收")}`;
-      return `<div class="v-card">
-        <div class="v-head"><span>v${v.version_no} ${v.version_no === detail.version_no ? "(当前)" : ""}</span>${statusPill(v.quality_status)}</div>
-        <div>值：<strong>${escapeHtml([v.indicator_value, v.unit].filter(Boolean).join(" ") || (v.media_name || "—"))}</strong></div>
-        <div class="muted">${meta} · ${escapeHtml(formatTime(v.effective_at))}</div>
-      </div>`;
-    }).join("");
+    state.drawerVersions = versions || [];
+    renderDrawerVersion(detail);
   } catch (err) {
     toast("打开记录详情失败：" + err.message, true);
     closeDrawer();
   }
 }
 
-async function renderDrawerMedia(detail) {
+function renderDrawerVersion(viewItem) {
+  const current = state.drawerRecord;
+  const isHistorical = viewItem.version_no !== current.version_no;
+  state.drawerViewingVersion = viewItem.version_no;
+
+  $("drawer-title").textContent = `灾情记录 #${current.record_id} · v${viewItem.version_no}${isHistorical ? "（历史快照）" : ""}`;
+  $("drawer-sub").textContent = `${viewItem.region_name} · ${viewItem.major_name}/${viewItem.subtype_name} · ${viewItem.indicator_name}`;
+
+  $("drawer-version-banner").hidden = !isHistorical;
+  if (isHistorical) {
+    $("drawer-version-banner-text").textContent = `正在查看历史版本 v${viewItem.version_no}（当前最新版本为 v${current.version_no}）`;
+  }
+
+  const code = viewItem.business_code || "";
+  $("drawer-anatomy").innerHTML = `
+    <div class="seg seg-region"><code>${escapeHtml(code.slice(0, 12))}</code><span>地区码 · 12 位</span><em>${escapeHtml(viewItem.region_name)}</em></div>
+    <div class="seg seg-time"><code>${escapeHtml(code.slice(12, 26))}</code><span>发震时刻 · 14 位</span><em>${escapeHtml(formatTime(viewItem.quake_time))}</em></div>
+    <div class="seg seg-source"><code>${escapeHtml(code.slice(26, 29))}</code><span>来源码 · 3 位</span><em>${escapeHtml(viewItem.source_name)}</em></div>
+    <div class="seg seg-carrier"><code>${escapeHtml(code.slice(29, 30))}</code><span>载体码 · 1 位</span><em>${escapeHtml(viewItem.carrier_name)}</em></div>
+    <div class="seg seg-disaster"><code>${escapeHtml(code.slice(30, 36))}</code><span>灾情码 · 6 位</span><em>${escapeHtml(viewItem.subtype_name)} · ${escapeHtml(viewItem.indicator_name)}</em></div>`;
+
+  const coordsText = viewItem.latitude != null && viewItem.longitude != null
+    ? `${viewItem.longitude}°E, ${viewItem.latitude}°N（${viewItem.coordinate_source || "已标注"}）`
+    : "无精确坐标（仅行政区归属）";
+
+  $("drawer-attrs").innerHTML = [
+    ["版本状态", `v${viewItem.version_no} · ${statusPill(viewItem.quality_status)} ${current.archived ? '<span class="pill muted-pill">已归档</span>' : '<span class="pill info">活跃</span>'}`],
+    ["指标值与单位", `<strong>${escapeHtml([viewItem.indicator_value, viewItem.unit].filter(Boolean).join(" ") || "—")}</strong>`],
+    ["原始录入描述", escapeHtml(viewItem.original_description || "—")],
+    ["时效时间", `${escapeHtml(formatTime(viewItem.effective_at))}（依据：${escapeHtml(viewItem.effective_time_basis || "接收")}）`],
+    ["字典版本", `v${viewItem.dictionary_version || 1}`],
+    ["位置坐标", escapeHtml(coordsText)],
+    ["事件编号", `<code>${escapeHtml(viewItem.event_id || code.slice(0, 26))}</code>`],
+  ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+
+  const cf = $("drawer-correct-form").elements;
+  cf.indicator_value.value = current.indicator_value || "";
+  cf.unit.value = current.unit || "";
+  cf.reason.value = "";
+  $("drawer-restore-btn").hidden = !current.archived;
+
+  renderDrawerMedia(current.record_id, viewItem);
+
+  const vBox = $("drawer-versions");
+  vBox.innerHTML = state.drawerVersions.map((v, idx) => {
+    const corr = v.correction;
+    const meta = corr
+      ? `纠错/补正 · 操作者：${escapeHtml(corr.operator || "—")} · 原因：${escapeHtml(corr.reason || "—")}`
+      : `原始报送 · 时效依据：${escapeHtml(v.effective_time_basis || "接收")}`;
+    const sel = v.version_no === state.drawerViewingVersion ? " selected" : "";
+    return `<div class="v-card${sel}" data-ver-idx="${idx}">
+      <div class="v-head"><span>v${v.version_no} ${v.version_no === current.version_no ? "(当前)" : "(历史)"}</span>${statusPill(v.quality_status)}</div>
+      <div>值：<strong>${escapeHtml([v.indicator_value, v.unit].filter(Boolean).join(" ") || (v.media_name || "—"))}</strong></div>
+      <div class="muted">${meta} · ${escapeHtml(formatTime(v.effective_at))}</div>
+    </div>`;
+  }).join("");
+  vBox.querySelectorAll(".v-card[data-ver-idx]").forEach(card => {
+    card.addEventListener("click", () => {
+      const target = state.drawerVersions[Number(card.dataset.verIdx)];
+      if (target) renderDrawerVersion(target);
+    });
+  });
+}
+
+$("drawer-back-current-btn").addEventListener("click", () => {
+  if (state.drawerRecord) renderDrawerVersion(state.drawerRecord);
+});
+
+async function renderDrawerMedia(recordId, viewItem) {
   const box = $("drawer-media-box");
   if (state.drawerMediaUrl) {
     URL.revokeObjectURL(state.drawerMediaUrl);
     state.drawerMediaUrl = null;
   }
-  if (!detail.media_name) {
-    box.innerHTML = detail.carrier_code === "0"
-      ? `<div class="muted">文字载体记录（原录入：<strong>${escapeHtml(detail.original_description || [detail.indicator_value, detail.unit].filter(Boolean).join(" "))}</strong>）</div>`
-      : `<div class="muted">该版本未关联可读媒体附件</div>`;
+  if (!viewItem.media_name) {
+    box.innerHTML = viewItem.carrier_code === "0"
+      ? `<div class="muted">文字载体记录（原录入：<strong>${escapeHtml(viewItem.original_description || [viewItem.indicator_value, viewItem.unit].filter(Boolean).join(" "))}</strong>）</div>`
+      : `<div class="muted">该版本（v${viewItem.version_no}）未关联可读媒体附件</div>`;
     return;
   }
-  box.innerHTML = `<div class="muted">正在经鉴权加载媒体附件 ${escapeHtml(detail.media_name)}…</div>`;
+  box.innerHTML = `<div class="muted">正在经鉴权加载 v${viewItem.version_no} 媒体附件 ${escapeHtml(viewItem.media_name)}…</div>`;
   try {
-    const blob = await fetchMediaBlob(detail.record_id, detail.version_no);
+    const blob = await fetchMediaBlob(recordId, viewItem.version_no);
     const url = URL.createObjectURL(blob);
     state.drawerMediaUrl = url;
     if (blob.type.startsWith("image/")) {
-      box.innerHTML = `<img src="${url}" alt="灾情图像附件"><small class="muted">${escapeHtml(detail.media_name)} (${escapeHtml(blob.type)})</small>`;
+      box.innerHTML = `<img src="${url}" alt="灾情图像附件"><small class="muted">v${viewItem.version_no} · ${escapeHtml(viewItem.media_name)} (${escapeHtml(blob.type)})</small>`;
     } else if (blob.type.startsWith("audio/")) {
-      box.innerHTML = `<audio src="${url}" controls></audio><small class="muted">${escapeHtml(detail.media_name)}</small>`;
+      box.innerHTML = `<audio src="${url}" controls></audio><small class="muted">v${viewItem.version_no} · ${escapeHtml(viewItem.media_name)}</small>`;
     } else if (blob.type.startsWith("video/")) {
-      box.innerHTML = `<video src="${url}" controls></video><small class="muted">${escapeHtml(detail.media_name)}</small>`;
+      box.innerHTML = `<video src="${url}" controls></video><small class="muted">v${viewItem.version_no} · ${escapeHtml(viewItem.media_name)}</small>`;
     } else {
       const txt = await blob.text();
-      box.innerHTML = `<pre>${escapeHtml(txt)}</pre><small class="muted">${escapeHtml(detail.media_name)}</small>`;
+      box.innerHTML = `<pre>${escapeHtml(txt)}</pre><small class="muted">v${viewItem.version_no} · ${escapeHtml(viewItem.media_name)}</small>`;
     }
   } catch (err) {
     box.innerHTML = `<div class="alert error">${escapeHtml(err.message)}</div>`;
@@ -1242,5 +1598,6 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeDrawer();
     closeRepairModal();
+    ops.closeRegionPicker();
   }
 });
