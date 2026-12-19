@@ -1,0 +1,36 @@
+# Build outputs & packaged artifacts
+app/target/
+*.jar
+*.war
+*.zip
+dist/
+
+# Runtime databases & local work directories
+data/
+app/data/
+*.mv.db
+*.trace.db
+*.lock.db
+
+# Large external datasets (kept outside Git history; see README.md)
+*.xls
+!docs/**/fixtures/*.xls
+
+# Secrets & local environment overrides
+.env
+.env.*
+!.env.example
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# IDE & OS artifacts
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.tmp
+~$*.docx

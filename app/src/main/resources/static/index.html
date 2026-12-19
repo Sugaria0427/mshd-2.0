@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>MSHD 2.0 · 多源异构灾情数据管理系统</title>
+  <link rel="stylesheet" href="/styles.css?v=2.1.1">
+  <script type="module" src="/js/app.js?v=2.1.1"></script>
+</head>
+<body>
+  <!-- Login View -->
+  <section id="login-view" class="login-screen" aria-labelledby="login-title">
+    <div class="login-shell">
+      <div class="login-hero">
+        <div class="hero-brand"><span class="brand-mark">M</span><span>MSHD 2.0</span></div>
+        <h1 id="login-title">多源异构灾情数据管理系统</h1>
+        <p class="hero-desc">面向震情应急响应的一体化编码解码、两级校验、全周期时效管理与态势可视化平台。</p>
+        <div class="hero-code-card">
+          <div class="hero-code-label">36 位一体化编码结构示例（青海玛多地震）</div>
+          <div class="code-segments mini">
+            <div class="seg seg-region"><code>632626200206</code><span>地区 12 位</span></div>
+            <div class="seg seg-time"><code>20210522020400</code><span>发震时刻 14 位</span></div>
+            <div class="seg seg-source"><code>101</code><span>来源 3 位</span></div>
+            <div class="seg seg-carrier"><code>0</code><span>载体 1 位</span></div>
+            <div class="seg seg-disaster"><code>302001</code><span>灾情 6 位</span></div>
+          </div>
+          <p class="hero-code-note">自动还原：青海玛多县黄河乡果洛新村 · 后方地震应急指挥部 · 文字 · 房屋破坏(砖木) · 一般损坏面积</p>
+        </div>
+      </div>
+      <form id="login-form" class="card login-card">
+        <h2>人员登录认证</h2>
+        <p class="muted">按角色与地区/事件数据范围加载对应功能视图</p>
+        <label class="field"><span>账号</span><input name="username" autocomplete="username" placeholder="如 course-admin" required></label>
+        <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required></label>
+        <button type="submit" class="btn primary full">进入系统</button>
+        <p id="login-error" class="alert error" role="alert" hidden></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Main Application Shell -->
+  <div id="app-shell" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">M</span>
+          <div class="brand-text">
+            <strong>MSHD 2.0</strong>
+            <span>多源异构灾情数据管理系统</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="window-badge" class="top-chip" title="当前实时时间窗口策略">实时窗口 · 30 天</span>
+        <span id="user-badge" class="top-chip user"></span>
+        <button id="logout-btn" class="btn ghost-light sm" type="button">退出登录</button>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <aside class="sidebar" aria-label="系统导航">
+        <nav id="side-nav" class="side-nav">
+          <div class="nav-group" data-role="ADMIN MANAGER ANALYST">
+            <div class="nav-group-title">总览</div>
+            <button type="button" class="nav-item active" data-view="overview" data-role="ADMIN MANAGER ANALYST">
+              <span class="nav-dot"></span>态势总览
+            </button>
+          </div>
+          <div class="nav-group" data-role="ADMIN MANAGER ANALYST">
+            <div class="nav-group-title">灾情数据</div>
+            <button type="button" class="nav-item" data-view="records" data-role="ADMIN MANAGER ANALYST">
+              <span class="nav-dot"></span>灾情列表
+            </button>
+            <button type="button" class="nav-item" data-view="ingest" data-role="ADMIN MANAGER">
+              <span class="nav-dot"></span>接入与异常校核
+              <span id="nav-exc-badge" class="nav-badge" hidden>0</span>
+            </button>
+          </div>
+          <div class="nav-group" data-role="ADMIN MANAGER ANALYST">
+            <div class="nav-group-title">态势分析</div>
+            <button type="button" class="nav-item" data-view="stats" data-role="ADMIN MANAGER ANALYST">
+              <span class="nav-dot"></span>统计分析
+            </button>
+            <button type="button" class="nav-item" data-view="map" data-role="ADMIN MANAGER ANALYST">
+              <span class="nav-dot"></span>灾情态势地图
+            </button>
+          </div>
+          <div class="nav-group" data-role="ADMIN REQUESTER">
+            <div class="nav-group-title">对外服务</div>
+            <button type="button" class="nav-item" data-view="outputs" data-role="ADMIN REQUESTER">
+              <span class="nav-dot"></span>外部数据输出
+            </button>
+          </div>
+          <div class="nav-group" data-role="ADMIN">
+            <div class="nav-group-title">系统管理</div>
+            <button type="button" class="nav-item" data-view="accounts" data-role="ADMIN">
+              <span class="nav-dot"></span>账户与角色
+            </button>
+            <button type="button" class="nav-item" data-view="system" data-role="ADMIN">
+              <span class="nav-dot"></span>字典、时效与审计
+            </button>
+          </div>
+        </nav>
+
+        <div class="sidebar-footer">
+          <button id="toggle-trace-btn" type="button" class="btn ghost sm full">接口契约日志</button>
+          <div id="trace-panel" class="trace-panel" hidden>
+            <div class="trace-head">
+              <span id="trace-meta">尚未发起请求</span>
+              <button id="close-trace-btn" type="button" class="icon-btn" aria-label="关闭日志">×</button>
+            </div>
+            <pre id="trace-json"></pre>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-stage">
+        <!-- 1. Overview Dashboard -->
+        <section id="view-overview" class="view" data-view-panel="overview">
+          <div class="view-header">
+            <div>
+              <h1>灾情态势总览</h1>
+              <p class="muted">汇聚多源编码灾情的实时质量状态、类别构成、来源贡献与动态入库趋势</p>
+            </div>
+            <div class="header-actions">
+              <div class="seg-tabs" id="ov-mode-tabs">
+                <button type="button" class="seg-tab" data-mode="live">实时窗口</button>
+                <button type="button" class="seg-tab active" data-mode="all">全部记录</button>
+              </div>
+              <button type="button" class="btn ghost" id="ov-refresh-btn">刷新态势</button>
+              <button type="button" class="btn primary" id="ov-go-ingest" data-role="ADMIN MANAGER">导入灾情</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">有效灾情记录</div>
+              <div class="kpi-value" id="kpi-valid">0</div>
+              <div class="kpi-foot" id="kpi-total-foot">当前视图总计 0 条</div>
+            </article>
+            <article class="kpi-card warn">
+              <div class="kpi-label">待校核记录</div>
+              <div class="kpi-value" id="kpi-review">0</div>
+              <div class="kpi-foot">可查询但不计入有效统计</div>
+            </article>
+            <article class="kpi-card danger" data-role="ADMIN MANAGER">
+              <div class="kpi-label">异常队列待处理</div>
+              <div class="kpi-value" id="kpi-exceptions">0</div>
+              <div class="kpi-foot"><button type="button" class="link-btn" id="kpi-go-exc">前往异常校核 →</button></div>
+            </article>
+            <article class="kpi-card info">
+              <div class="kpi-label">覆盖省级行政区</div>
+              <div class="kpi-value" id="kpi-provinces">0</div>
+              <div class="kpi-foot" id="kpi-sources-foot">来源渠道 0 个</div>
+            </article>
+            <article class="kpi-card accent">
+              <div class="kpi-label">精确坐标点位</div>
+              <div class="kpi-value" id="kpi-mapped">0</div>
+              <div class="kpi-foot"><button type="button" class="link-btn" id="kpi-go-map">打开态势地图 →</button></div>
+            </article>
+          </div>
+
+          <div class="grid-2">
+            <article class="card">
+              <div class="card-head">
+                <div><h2>灾情大类构成</h2><p class="muted">仅统计当前有效版本记录</p></div>
+              </div>
+              <div id="ov-donut" class="chart-box"></div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <div><h2>多源数据渠道分布</h2><p class="muted">按报送单位来源码统计贡献占比</p></div>
+              </div>
+              <div id="ov-sources" class="chart-box"></div>
+            </article>
+          </div>
+
+          <div class="grid-2">
+            <article class="card">
+              <div class="card-head">
+                <div><h2>动态时效入库趋势</h2><p class="muted">按时效日期统计有效与待校核变化</p></div>
+              </div>
+              <div id="ov-timeline" class="chart-box"></div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <div><h2>最新灾情动态</h2><p class="muted">点击任意条目查看 36 位编码解剖与详情</p></div>
+                <button type="button" class="link-btn" id="ov-go-list">查看全部 →</button>
+              </div>
+              <div class="table-wrap">
+                <table class="compact-table">
+                  <thead><tr><th>地区 / 时间</th><th>类别 / 指标</th><th>值</th><th>状态</th></tr></thead>
+                  <tbody id="ov-latest-rows"></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 2. Records List View -->
+        <section id="view-records" class="view" data-view-panel="records" hidden>
+          <div class="view-header">
+            <div>
+              <h1>灾情数据列表</h1>
+              <p class="muted">组合条件按 AND 生效；进入详情抽屉后完整保留当前筛选条件与页码</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="quick-bar" id="rec-quick-bar" role="group" aria-label="时效快捷筛选">
+              <button type="button" class="pill-btn" data-mode="live" data-recent="24h">最近 24 小时</button>
+              <button type="button" class="pill-btn" data-mode="live" data-recent="7d">最近 7 天</button>
+              <button type="button" class="pill-btn" data-mode="live" data-recent="">实时窗口（默认）</button>
+              <button type="button" class="pill-btn active" data-mode="all" data-recent="">全部（含归档）</button>
+              <button type="button" class="pill-btn" data-mode="archive" data-recent="">仅归档记录</button>
+            </div>
+
+            <form id="filter-form" class="filter-grid">
+              <label class="field"><span>地区编码前缀</span>
+                <input name="region_prefix" inputmode="numeric" maxlength="12" placeholder="2/4/6/9/12 位，如 632626">
+              </label>
+              <label class="field"><span>来源码</span>
+                <select name="source_code">
+                  <option value="">全部来源</option>
+                  <option value="100">100 · 前方地震应急指挥部</option>
+                  <option value="101">101 · 后方地震应急指挥部</option>
+                  <option value="120">120 · 应急指挥技术系统</option>
+                  <option value="180">180 · 灾情快速上报接收处理系统</option>
+                  <option value="200">200 · 互联网感知</option>
+                  <option value="201">201 · 通信网感知</option>
+                  <option value="202">202 · 舆情网感知</option>
+                  <option value="300">300 · 其他数据</option>
+                </select>
+              </label>
+              <label class="field"><span>载体类型</span>
+                <select name="carrier_code">
+                  <option value="">全部载体</option>
+                  <option value="0">0 · 文字</option>
+                  <option value="1">1 · 图片</option>
+                  <option value="2">2 · 音频</option>
+                  <option value="3">3 · 视频</option>
+                  <option value="4">4 · 其他</option>
+                </select>
+              </label>
+              <label class="field"><span>灾情类别码</span>
+                <input name="disaster_type_code" inputmode="numeric" maxlength="3" placeholder="3 位，如 302 / 101">
+              </label>
+              <label class="field"><span>数据状态</span>
+                <select name="quality_status">
+                  <option value="">全部状态</option>
+                  <option value="有效">有效</option>
+                  <option value="待校核">待校核</option>
+                </select>
+              </label>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">查询</button>
+                <button type="button" id="filter-reset-btn" class="btn ghost">重置</button>
+              </div>
+            </form>
+
+            <p id="rec-summary" class="summary-strip"></p>
+            <p id="rec-error" class="alert error" hidden></p>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>36 位业务编码</th>
+                    <th>地区 / 地震时间</th>
+                    <th>来源 / 载体</th>
+                    <th>类别 / 指标</th>
+                    <th>指标值</th>
+                    <th>状态 / 时效</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="rec-rows"></tbody>
+              </table>
+            </div>
+
+            <div class="pagination">
+              <span id="rec-page-info">共 0 条</span>
+              <div class="pager-btns">
+                <button type="button" id="rec-prev" class="btn ghost sm" disabled>上一页</button>
+                <button type="button" id="rec-next" class="btn ghost sm" disabled>下一页</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Ingest & Exception Queue View -->
+        <section id="view-ingest" class="view" data-view-panel="ingest" hidden>
+          <div class="view-header">
+            <div>
+              <h1>数据接入与异常校核</h1>
+              <p class="muted">支持表格批量接入、多媒体附件上传与只读外部库游标导入；硬错误隔离进异常队列，可原位对照补正</p>
+            </div>
+            <div class="header-actions">
+              <a class="btn ghost" href="/sample.csv" download="文字灾情样例.csv">下载文字样例 CSV</a>
+              <button type="button" class="btn ghost" id="ingest-refresh-btn">刷新批次与队列</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="tab-bar" id="ingest-tabs">
+              <button type="button" class="tab-btn active" data-tab="excel">Excel / CSV 文字导入</button>
+              <button type="button" class="tab-btn" data-tab="media">多媒体附件与坐标接入</button>
+              <button type="button" class="tab-btn" data-tab="database" data-role="ADMIN">外部数据库游标导入</button>
+            </div>
+
+            <div class="tab-panel" data-tab-panel="excel">
+              <form id="upload-form" class="form-grid">
+                <label class="field span-2"><span>灾情表格（.csv / .xls / .xlsx，Excel 编码列须为文本）</span>
+                  <input name="file" type="file" accept=".csv,.xls,.xlsx" required>
+                </label>
+                <label class="field"><span>批次编号</span>
+                  <input name="request_no" maxlength="64" required>
+                </label>
+                <div class="form-end">
+                  <button type="submit" class="btn primary">开始导入并校验</button>
+                </div>
+              </form>
+              <p id="upload-status" class="alert" hidden></p>
+              <div id="upload-batch-detail" class="table-wrap" hidden>
+                <table class="data-table">
+                  <thead><tr><th>行号</th><th>业务编码</th><th>结果</th><th>校验说明</th></tr></thead>
+                  <tbody id="upload-batch-rows"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="tab-panel" data-tab-panel="media" hidden>
+              <form id="media-form" class="form-grid">
+                <label class="field span-2"><span>媒体文件（文件名须为 36 位业务编码.扩展名，选定后自动识别编码）</span>
+                  <input name="file" type="file" accept=".jpg,.jpeg,.png,.gif,.mp3,.wav,.mp4,.txt" required>
+                </label>
+                <label class="field span-2"><span>36 位业务编码</span>
+                  <input name="business_code" pattern="[0-9]{36}" maxlength="36" placeholder="如 632626200206202105220204001011302001" required>
+                </label>
+                <label class="field"><span>经度（可选，-180 ~ 180）</span>
+                  <input name="longitude" type="number" step="any" min="-180" max="180" placeholder="如 98.21">
+                </label>
+                <label class="field"><span>纬度（可选，-90 ~ 90）</span>
+                  <input name="latitude" type="number" step="any" min="-90" max="90" placeholder="如 34.62">
+                </label>
+                <label class="field"><span>坐标来源（填坐标时必填）</span>
+                  <input name="coordinate_source" maxlength="120" placeholder="如 课程教学样例坐标">
+                </label>
+                <div class="form-end">
+                  <button type="button" class="btn ghost sm" id="fill-maduo-coord">填入玛多样例坐标</button>
+                  <button type="submit" class="btn primary">上传媒体</button>
+                </div>
+              </form>
+              <p id="media-status" class="alert" hidden></p>
+            </div>
+
+            <div class="tab-panel" data-tab-panel="database" hidden>
+              <form id="db-import-form" class="form-grid">
+                <label class="field"><span>导入请求编号</span><input name="request_no" maxlength="64" required></label>
+                <label class="field"><span>起始游标 (after_id)</span><input name="after_id" type="number" min="0" value="0" required></label>
+                <label class="field"><span>读取条数 (1–1000)</span><input name="limit" type="number" min="1" max="1000" value="100" required></label>
+                <div class="form-end"><button type="submit" class="btn primary">从只读源导入</button></div>
+              </form>
+              <p id="db-import-status" class="alert" hidden></p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><h2>待处理异常队列</h2><p class="muted">硬错误（隔离）与软错误（待校核）均保留原始输入，支持补正重验</p></div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>批次 / 行号</th><th>原始编码</th><th>原始录入</th><th>状态</th><th>失败码段与原因</th><th>操作</th></tr>
+                </thead>
+                <tbody id="exc-rows"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><h2>历史接入批次</h2><p class="muted">展示最近 50 个授权范围内的接入批次及统计汇总</p></div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>请求编号</th><th>通道归属</th><th>状态</th><th>总数</th><th>有效</th><th>待校核</th><th>隔离</th><th>接收时间</th><th>操作</th></tr>
+                </thead>
+                <tbody id="batch-list-rows"></tbody>
+              </table>
+            </div>
+            <div id="batch-inspect-box" class="sub-box" hidden>
+              <div class="sub-box-head">
+                <strong id="batch-inspect-title">批次明细</strong>
+                <button type="button" class="icon-btn" id="close-batch-inspect">×</button>
+              </div>
+              <div class="table-wrap">
+                <table class="compact-table">
+                  <thead><tr><th>行号</th><th>业务编码</th><th>结果</th><th>记录号/版本</th><th>错误定位</th></tr></thead>
+                  <tbody id="batch-inspect-rows"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Statistics & Analytics View -->
+        <section id="view-stats" class="view" data-view-panel="stats" hidden>
+          <div class="view-header">
+            <div>
+              <h1>灾情统计分析</h1>
+              <p class="muted">严格按有效版本、来源分列、兼容单位换算及可加/非可加口径汇总，不跨来源盲目合并</p>
+            </div>
+            <div class="header-actions">
+              <button type="button" class="btn ghost" id="export-stats-csv">导出统计 CSV</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <form id="stats-filter-form" class="filter-grid">
+              <label class="field"><span>时间范围</span>
+                <select name="mode">
+                  <option value="all" selected>全部记录</option>
+                  <option value="live">实时窗口</option>
+                  <option value="archive">仅归档</option>
+                </select>
+              </label>
+              <label class="field"><span>分组维度</span>
+                <select name="group_by">
+                  <option value="source">按数据来源</option>
+                  <option value="province">按省级行政区</option>
+                  <option value="city">按地级市</option>
+                  <option value="county">按区县</option>
+                  <option value="disaster_type">按灾情类别</option>
+                  <option value="event">按地震事件</option>
+                </select>
+              </label>
+              <label class="field"><span>地区前缀</span>
+                <input name="region_prefix" inputmode="numeric" maxlength="12" placeholder="可选，如 632626">
+              </label>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">执行统计</button>
+              </div>
+            </form>
+            <div id="stats-basis-banner" class="basis-banner">正在加载统计口径…</div>
+          </div>
+
+          <div class="grid-2 stats-viz-grid">
+            <article class="card">
+              <div class="card-head">
+                <div><h2>按来源分列分组柱状图</h2><p class="muted">切换指标独立对比，避免跨量纲混轴失真</p></div>
+              </div>
+              <div id="stats-metric-pills" class="metric-pills"></div>
+              <div id="stats-bar-chart" class="chart-box tall"></div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <div><h2>行政区覆盖分布</h2><p class="muted">按地区编码前 2 位归属各省级行政区</p></div>
+              </div>
+              <div id="stats-prov-bars" class="chart-box tall"></div>
+            </article>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><h2>按来源分列交叉对比明细表</h2><p class="muted">同指标与兼容单位按来源并列展示；非可加指标显式标注最大/最小/均值</p></div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="stats-cross-table">
+                <thead id="stats-cross-head"></thead>
+                <tbody id="stats-cross-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. Situation Map View -->
+        <section id="view-map" class="view" data-view-panel="map" hidden>
+          <div class="view-header">
+            <div>
+              <h1>灾情态势地图</h1>
+              <p class="muted">离线 34 省矢量行政区覆盖与精确坐标点位双层呈现；严格遵循 FR-13 不凭地区码伪造精确坐标</p>
+            </div>
+          </div>
+
+          <div class="card map-toolbar-card">
+            <form id="map-filter-form" class="filter-grid compact">
+              <label class="field"><span>时间范围</span>
+                <select name="mode">
+                  <option value="all" selected>全部记录</option>
+                  <option value="live">实时窗口</option>
+                  <option value="archive">仅归档</option>
+                </select>
+              </label>
+              <label class="field"><span>地区前缀</span>
+                <input name="region_prefix" inputmode="numeric" maxlength="12" placeholder="可选，如 632626">
+              </label>
+              <label class="field"><span>来源码</span>
+                <input name="source_code" inputmode="numeric" maxlength="3" placeholder="可选，如 101">
+              </label>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">刷新地图</button>
+              </div>
+            </form>
+            <div class="map-controls">
+              <button type="button" class="btn ghost sm" id="map-reset-btn">全国全景</button>
+              <button type="button" class="btn ghost sm" id="map-focus-btn">聚焦震区</button>
+              <button type="button" class="btn ghost sm" id="map-zoom-in">放大 +</button>
+              <button type="button" class="btn ghost sm" id="map-zoom-out">缩小 -</button>
+            </div>
+          </div>
+
+          <div class="map-layout">
+            <div class="card map-stage-card">
+              <div id="china-map-host" class="china-map-host"></div>
+              <div class="map-legend-bar">
+                <span><i class="swatch prov-low"></i>行政区有记录（少）</span>
+                <span><i class="swatch prov-mid"></i>行政区有记录（中）</span>
+                <span><i class="swatch prov-high"></i>行政区有记录（多）</span>
+                <span><i class="swatch pin-dot"></i>合法经纬度精确坐标点位（可点击查看详情）</span>
+              </div>
+            </div>
+
+            <aside class="map-side">
+              <div class="card">
+                <div class="card-head"><h2>覆盖与坐标完整度</h2></div>
+                <div class="mini-kpi-grid">
+                  <div class="mini-kpi"><span>匹配总数</span><strong id="map-matched">0</strong></div>
+                  <div class="mini-kpi accent"><span>精确坐标点</span><strong id="map-pinned">0</strong></div>
+                  <div class="mini-kpi warn"><span>缺坐标记录</span><strong id="map-unmapped">0</strong></div>
+                  <div class="mini-kpi info"><span>覆盖省份</span><strong id="map-prov-count">0</strong></div>
+                </div>
+                <p id="map-as-of" class="muted small-note"></p>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h2>精确坐标点位</h2></div>
+                <ul id="map-pin-list" class="entity-list"></ul>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h2>行政区归属汇总</h2></div>
+                <ul id="map-prov-list" class="entity-list"></ul>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- 6. External Data Outputs View -->
+        <section id="view-outputs" class="view" data-view-panel="outputs" hidden>
+          <div class="view-header">
+            <div>
+              <h1>外部数据请求输出</h1>
+              <p class="muted">按授权筛选条件冻结不可变数据快照，每批 200 条分批拉取，支持确认、失败记录与幂等重试</p>
+            </div>
+            <div class="header-actions">
+              <button type="button" class="btn ghost" id="out-refresh-btn">刷新请求列表</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>创建新输出快照</h2></div>
+            <form id="out-create-form" class="form-grid">
+              <label class="field"><span>请求编号</span><input name="request_no" maxlength="64" required></label>
+              <label class="field"><span>时间范围</span>
+                <select name="mode"><option value="all">全部记录</option><option value="live">实时窗口</option></select>
+              </label>
+              <label class="field"><span>地区前缀（可选）</span><input name="region_prefix" maxlength="12" placeholder="如 632626"></label>
+              <label class="field"><span>数据状态</span>
+                <select name="quality_status"><option value="有效">仅有效</option><option value="">全部</option></select>
+              </label>
+              <label class="field"><span>接收方标识</span><input name="receiver" maxlength="100" placeholder="默认当前账号"></label>
+              <div class="form-end"><button type="submit" class="btn primary">创建冻结快照</button></div>
+            </form>
+            <p id="out-create-status" class="alert" hidden></p>
+          </div>
+
+          <div class="grid-2 out-split">
+            <div class="card">
+              <div class="card-head"><h2>历史输出请求</h2></div>
+              <div class="table-wrap">
+                <table class="compact-table">
+                  <thead><tr><th>请求编号</th><th>总条数</th><th>批次进度</th><th>创建时间</th><th>操作</th></tr></thead>
+                  <tbody id="out-list-rows"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div><h2 id="out-detail-title">快照批次状态机</h2><p class="muted" id="out-detail-sub">从左侧选择或新建输出请求以操作批次</p></div>
+              </div>
+              <div class="fsm-bar">
+                <span class="fsm-step">READY 待拉取</span><span class="fsm-arrow">→</span>
+                <span class="fsm-step">SENT 已拉取</span><span class="fsm-arrow">→</span>
+                <span class="fsm-step ok">ACKNOWLEDGED 已确认</span>
+                <span class="fsm-sep">|</span>
+                <span class="fsm-step fail">FAILED 失败</span><span class="fsm-arrow">→</span>
+                <span class="fsm-step">重试回 READY</span>
+              </div>
+              <p id="out-op-status" class="alert" hidden></p>
+              <div id="out-batches-box"></div>
+              <div id="out-payload-box" class="sub-box" hidden>
+                <div class="sub-box-head"><strong id="out-payload-title">拉取记录预览</strong><button type="button" class="icon-btn" id="close-out-payload">×</button></div>
+                <div class="table-wrap">
+                  <table class="compact-table">
+                    <thead><tr><th>业务编码</th><th>地区</th><th>类别/指标</th><th>值与单位</th><th>版本</th></tr></thead>
+                    <tbody id="out-payload-rows"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. Accounts & RBAC View (ADMIN) -->
+        <section id="view-accounts" class="view" data-view-panel="accounts" hidden>
+          <div class="view-header">
+            <div>
+              <h1>账户与权限范围管理</h1>
+              <p class="muted">基于最小权限原则配置角色、地区前缀与地震事件范围；停用或改权后旧会话令牌立即失效</p>
+            </div>
+            <div class="header-actions">
+              <button type="button" class="btn ghost" id="acc-refresh-btn">刷新账户</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>创建或更新账户</h2></div>
+            <form id="account-form" class="form-grid">
+              <label class="field"><span>账户名 (3–40 字符)</span><input name="username" maxlength="40" required></label>
+              <label class="field"><span>密码（新建必填 ≥12 位，更新留空保留原密码）</span><input name="password" type="password" autocomplete="new-password"></label>
+              <label class="field"><span>角色</span>
+                <select name="role">
+                  <option value="MANAGER">MANAGER · 灾情管理人员</option>
+                  <option value="ANALYST">ANALYST · 态势分析人员（只读）</option>
+                  <option value="REQUESTER">REQUESTER · 外部请求系统</option>
+                </select>
+              </label>
+              <label class="field"><span>授权地区前缀（留空不限）</span><input name="region_prefix" maxlength="12" placeholder="如 632626"></label>
+              <label class="field"><span>授权事件码（留空不限）</span><input name="event_code" maxlength="26" placeholder="26 位震情码"></label>
+              <label class="field"><span>状态</span>
+                <select name="enabled"><option value="true">启用</option><option value="false">停用</option></select>
+              </label>
+              <div class="form-end"><button type="submit" class="btn primary">保存账户</button></div>
+            </form>
+            <p id="acc-status" class="alert" hidden></p>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>已配置账户列表</h2></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>账户名</th><th>角色</th><th>授权地区</th><th>授权事件</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody id="acc-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. Dictionary, Policy & Audit View (ADMIN) -->
+        <section id="view-system" class="view" data-view-panel="system" hidden>
+          <div class="view-header">
+            <div>
+              <h1>字典版本、时效策略与审计日志</h1>
+              <p class="muted">维护动态时间窗口、发布受控字典版本（历史解码保留旧版），并审查脱敏安全操作事件</p>
+            </div>
+            <div class="header-actions">
+              <button type="button" class="btn ghost" id="sys-refresh-btn">刷新全部</button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head"><h2>时效窗口与归档控制</h2></div>
+              <p id="policy-meta" class="muted"></p>
+              <form id="policy-form" class="form-grid compact">
+                <label class="field"><span>实时时间窗口天数（1–3650）</span>
+                  <input name="live_days" type="number" min="1" max="3650" value="30" required>
+                </label>
+                <div class="form-end">
+                  <button type="submit" class="btn primary">保存窗口</button>
+                  <button type="button" id="run-archive-btn" class="btn ghost">立即执行归档</button>
+                </div>
+              </form>
+              <p id="policy-status" class="alert" hidden></p>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h2>发布编码字典新版本</h2></div>
+              <form id="dict-form" class="form-grid compact">
+                <label class="field"><span>字典类别</span>
+                  <select name="type">
+                    <option value="source">来源码 (1xx–3xx)</option>
+                    <option value="region">地区名称覆盖</option>
+                    <option value="carrier">载体名称</option>
+                    <option value="type">灾情类别名称</option>
+                    <option value="indicator">指标名称</option>
+                  </select>
+                </label>
+                <label class="field"><span>编码</span><input name="code" maxlength="12" placeholder="如 102" required></label>
+                <label class="field"><span>显示名称</span><input name="label" maxlength="100" placeholder="如 应急前指分队" required></label>
+                <div class="form-end"><button type="submit" class="btn primary">发布新版本</button></div>
+              </form>
+              <p id="dict-status" class="alert" hidden></p>
+              <div id="dict-releases" class="release-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><h2>安全操作审计日志</h2><p class="muted">记录认证、账户变更、字典发布、窗口调整、补正与纠错事件，严禁包含密码或令牌</p></div>
+              <select id="audit-filter" class="inline-select">
+                <option value="">全部动作</option>
+                <option value="LOGIN_OK">LOGIN_OK</option>
+                <option value="LOGIN_FAILED">LOGIN_FAILED</option>
+                <option value="ACCOUNT">ACCOUNT</option>
+                <option value="RECORD_CORRECT">RECORD_CORRECT</option>
+                <option value="INGEST_REPAIR">INGEST_REPAIR</option>
+                <option value="MEDIA_UPLOAD">MEDIA_UPLOAD</option>
+                <option value="ARCHIVE">ARCHIVE</option>
+                <option value="LIVE_WINDOW">LIVE_WINDOW</option>
+                <option value="DICT_RELEASE">DICT_RELEASE</option>
+                <option value="OUTPUT_SNAPSHOT">OUTPUT_SNAPSHOT</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>脱敏详情</th></tr></thead>
+                <tbody id="audit-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Global Slide-Over Detail Drawer (36-digit Anatomy + Media + Version Timeline + Correction) -->
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden>
+    <aside class="detail-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div class="drawer-head">
+        <div>
+          <h2 id="drawer-title">灾情记录详情</h2>
+          <p id="drawer-sub" class="muted"></p>
+        </div>
+        <button type="button" class="icon-btn lg" id="close-drawer-btn" aria-label="关闭详情">×</button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="anatomy-block">
+          <div class="anatomy-title">36 位一体化编码五段实时解剖</div>
+          <div id="drawer-anatomy" class="code-segments"></div>
+        </div>
+
+        <div class="drawer-grid">
+          <div class="drawer-col">
+            <h3>解码结果与元数据</h3>
+            <dl id="drawer-attrs" class="attr-list"></dl>
+
+            <div id="drawer-ops" class="drawer-ops" data-role="ADMIN MANAGER">
+              <h3>授权纠错与归档管理</h3>
+              <form id="drawer-correct-form" class="form-grid compact">
+                <label class="field"><span>新指标值</span><input name="indicator_value" required></label>
+                <label class="field"><span>单位</span><input name="unit"></label>
+                <label class="field span-2"><span>纠错原因（必填）</span><input name="reason" maxlength="200" placeholder="说明核实依据" required></label>
+                <div class="form-end">
+                  <button type="submit" class="btn primary sm">提交纠错新版本</button>
+                  <button type="button" id="drawer-restore-btn" class="btn ghost sm" hidden>恢复归档</button>
+                </div>
+              </form>
+              <p id="drawer-op-status" class="alert" hidden></p>
+            </div>
+          </div>
+
+          <div class="drawer-col">
+            <h3>载体内容预览</h3>
+            <div id="drawer-media-box" class="media-stage"></div>
+
+            <h3 class="mt-16">历史版本演进</h3>
+            <div id="drawer-versions" class="version-timeline"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Repair Modal (Exception Queue) -->
+  <div id="repair-backdrop" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="repair-title">
+      <div class="drawer-head">
+        <div>
+          <h2 id="repair-title">异常数据校核与补正</h2>
+          <p id="repair-sub" class="muted"></p>
+        </div>
+        <button type="button" class="icon-btn lg" id="close-repair-btn" aria-label="关闭补正窗口">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="repair-grid">
+          <div>
+            <h3>原始输入与错误定位（只读）</h3>
+            <div id="repair-error-box" class="alert error"></div>
+            <pre id="repair-original-json" class="code-pre"></pre>
+          </div>
+          <form id="repair-form" class="repair-form">
+            <h3>补正后提交重验</h3>
+            <label class="field"><span>36 位业务编码</span><input name="business_code" maxlength="36" required></label>
+            <label class="field"><span>指标值</span><input name="indicator_value" required></label>
+            <label class="field"><span>单位</span><input name="unit"></label>
+            <label class="field"><span>补正原因（必填）</span><input name="reason" maxlength="200" placeholder="说明修正依据" required></label>
+            <p id="repair-status" class="alert" hidden></p>
+            <div class="modal-actions">
+              <button type="button" class="btn ghost" id="cancel-repair-btn">取消</button>
+              <button type="submit" class="btn primary">重新校验并提交</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
