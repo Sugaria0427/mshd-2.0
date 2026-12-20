@@ -1,0 +1,15 @@
+# 挂载宿主机全量 589,096 条行政区字典（region_code(1).xls），以只读方式接入 API 容器。
+# 用法：docker compose -f compose.yaml -f deploy/compose.full-regions.yaml up -d --build
+# 权限提示：api 容器以非 root uid=10001 运行，请确保宿主机字典文件具备可读权限（例如 chmod 644）。
+services:
+  api:
+    environment:
+      # 必须保留 .xls 后缀，RegionDictionary 依据扩展名选择 HSSF Excel 解析器。
+      MSHD_REGIONS: /app/regions/region_code.xls
+    volumes:
+      - type: bind
+        source: "${MSHD_REGIONS_HOST_PATH:-../region_code(1).xls}"
+        target: /app/regions/region_code.xls
+        read_only: true
+        bind:
+          create_host_path: false
