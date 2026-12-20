@@ -2,7 +2,9 @@ package cn.edu.bupt.mshd;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.Statement;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -99,7 +101,7 @@ class DeliverySettings {
         db.update(c -> {
             var statement = c.prepareStatement(
                     "INSERT INTO dictionary_release(published_at, entries, base_version) VALUES (?, ?, ?)",
-                    new String[]{"VERSION_ID"});
+                    Statement.RETURN_GENERATED_KEYS);
             statement.setObject(1, published);
             statement.setString(2, entries.toString());
             statement.setLong(3, baseVersion);
@@ -197,8 +199,9 @@ class DeliverySettings {
                 FROM practice_event ORDER BY occurred_at DESC, log_id DESC LIMIT ?
                 """, (r, n) -> {
             Map<String, Object> row = new LinkedHashMap<>();
+            var dt = r.getObject(2, OffsetDateTime.class);
             row.put("log_id", r.getLong(1));
-            row.put("occurred_at", r.getString(2));
+            row.put("occurred_at", dt == null ? null : dt.toString());
             row.put("actor", r.getString(3));
             row.put("action", r.getString(4));
             row.put("subject", r.getString(5));
@@ -216,10 +219,11 @@ class DeliverySettings {
                 FROM dictionary_release ORDER BY version_id DESC
                 """.formatted(RELEASE_BASE), (r, n) -> {
             long version = r.getLong(1);
+            var dt = r.getObject(3, OffsetDateTime.class);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("version", version);
             row.put("base_version", r.getLong(2));
-            row.put("published_at", r.getString(3));
+            row.put("published_at", dt == null ? null : dt.toString());
             row.put("entries", document(r.getString(4)));
             row.put("active", version == active);
             return row;
@@ -255,7 +259,7 @@ class DeliverySettings {
     }
 
     static OffsetDateTime now() {
-        return OffsetDateTime.now(TextCodec.BUSINESS_ZONE);
+        return OffsetDateTime.now(TextCodec.BUSINESS_ZONE).truncatedTo(ChronoUnit.MILLIS);
     }
 
     private record ReleaseRow(long versionId, long baseVersion, String entries) {}

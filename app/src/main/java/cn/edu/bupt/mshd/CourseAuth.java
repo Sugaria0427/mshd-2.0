@@ -205,11 +205,19 @@ class CourseAuth {
                 Map.of("before", beforeState, "after", afterState));
     }
 
-    List<Map<String,Object>> accounts() {
-        return db.queryForList("""
-                SELECT username AS "username",account_role AS "role",region_prefix AS "region_prefix",
-                event_code AS "event_code",enabled AS "enabled" FROM practice_account ORDER BY username
-                """);
+    List<Map<String, Object>> accounts() {
+        return db.query("""
+                SELECT username, account_role, region_prefix, event_code, enabled
+                FROM practice_account ORDER BY username
+                """, (r, n) -> {
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("username", r.getString(1));
+            row.put("role", r.getString(2));
+            row.put("region_prefix", r.getString(3));
+            row.put("event_code", r.getString(4));
+            row.put("enabled", r.getBoolean(5));
+            return row;
+        });
     }
 
     private static String derive(String secret, String salt) {

@@ -82,15 +82,18 @@ class AuditService {
         var items = db.query("""
                 SELECT log_id, occurred_at, actor, action, subject, request_no, result, detail
                 FROM practice_event""" + spec.where() + " ORDER BY occurred_at DESC, log_id DESC LIMIT ?",
-                (r, n) -> new String[]{
+                (r, n) -> {
+                    var dt = r.getObject(2, OffsetDateTime.class);
+                    return new String[]{
                         Long.toString(r.getLong(1)),
-                        nullSafe(r.getString(2)),
+                        dt == null ? "" : dt.toString(),
                         nullSafe(r.getString(3)),
                         nullSafe(r.getString(4)),
                         nullSafe(r.getString(5)),
                         nullSafe(r.getString(6)),
                         nullSafe(r.getString(7)),
                         nullSafe(r.getString(8))
+                    };
                 }, bindings.toArray());
 
         StringBuilder sb = new StringBuilder("\uFEFF");

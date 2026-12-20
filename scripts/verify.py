@@ -1,6 +1,6 @@
-"""Canonical repository verification entry point for MSHD 2.0.
+"""Canonical repository verification entry point for MSHD 2.0 (MySQL 8 + Flyway).
 
-Runs JUnit 5 tests + Maven package + isolated end-to-end acceptance (Iter 1 + Iter 2 + Review regressions).
+Runs JUnit 5 tests + Maven package + isolated MySQL 8 end-to-end acceptance (Iter 1 + Iter 2 + Iter 3).
 Optionally runs a local concurrent query benchmark (--perf) for Chapter 7 performance metrics.
 """
 import argparse
@@ -14,12 +14,21 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.error import URLError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_DIR = REPO_ROOT / "app"
 DEFAULT_JAR = APP_DIR / "target" / "mshd-core-2.0.0.jar"
 FALLBACK_REGIONS = APP_DIR / "src" / "test" / "resources" / "test-regions.csv"
+
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from verify_iter1 import (  # noqa: E402
+    batch_result,
+    post_json,
+    request,
+    reset_mysql_schema,
+    resolve_mysql_config,
+    wait_service_ready,
+)
 
 
 def resolve_default_regions() -> Path:
@@ -50,31 +59,70 @@ def resolve_java(explicit: str | None) -> tuple[str, str | None]:
     raise RuntimeError("未找到可用的 Java 17+ 运行时，请通过 --java 或 JAVA_HOME 指定")
 
 
-def run_maven(java_home: str | None) -> None:
-    env = dict(os.environ)
+def run_maven(
+    java_home: str | None,
+    db_url: str,
+    db_user: str,
+    db_password: str,
+    *,
+    allow_non_test: bool = False,
+) -> None:
+    env = dict(
+        os.environ,
+        SPRING_DATASOURCE_URL=db_url,
+        SPRING_DATASOURCE_USERNAME=db_user,
+        SPRING_DATASOURCE_PASSWORD=db_password,
+    )
     if java_home:
         env["JAVA_HOME"] = java_home
         env["PATH"] = str(Path(java_home) / "bin") + os.pathsep + env.get("PATH", "")
     mvnw = str(APP_DIR / ("mvnw.cmd" if os.name == "nt" else "mvnw"))
-    print("[1/2] 运行 JUnit 5 单元测试、集成测试与 Maven 打包...", flush=True)
-    subprocess.run([mvnw, "test", "package"], cwd=APP_DIR, env=env, check=True)
+    cmd = [mvnw, "test", "package"]
+    if allow_non_test:
+        cmd.append("-DargLine=-Dmshd.test.allow-non-test-db=true")
+    print("[1/2] 运行 JUnit 5 单元测试、集成测试与 Maven 打包（MySQL 8）...", flush=True)
+    subprocess.run(cmd, cwd=APP_DIR, env=env, check=True)
 
 
-def run_e2e(java_exe: str, jar: Path, regions: Path) -> None:
-    print("[2/2] 运行隔离环境端到端验收（第 1 迭代 + 第 2 迭代 + 缺陷回归）...", flush=True)
-    subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "verify_iter2.py"),
-         "--java", java_exe, "--jar", str(jar), "--regions", str(regions)],
-        cwd=REPO_ROOT,
-        check=True,
+def run_e2e(
+    java_exe: str,
+    jar: Path,
+    regions: Path,
+    db_url: str,
+    db_user: str,
+    db_password: str,
+    *,
+    allow_non_test: bool = False,
+) -> None:
+    print("[2/2] 运行 MySQL 8 端到端验收（第 1–3 迭代全链路 + Actuator 健康探针）...", flush=True)
+    env = dict(
+        os.environ,
+        SPRING_DATASOURCE_URL=db_url,
+        SPRING_DATASOURCE_USERNAME=db_user,
+        SPRING_DATASOURCE_PASSWORD=db_password,
     )
+    cmd = [
+        sys.executable, str(REPO_ROOT / "scripts" / "verify_iter2.py"),
+        "--java", java_exe, "--jar", str(jar), "--regions", str(regions),
+    ]
+    if allow_non_test:
+        cmd.append("--allow-non-test-db")
+    subprocess.run(cmd, cwd=REPO_ROOT, env=env, check=True)
 
 
-def run_perf_baseline(java_exe: str, jar: Path, regions: Path, workers: int, total_requests: int) -> None:
-    sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from verify_iter1 import AREA, batch_result, post_json, request
-
-    print(f"[PERF] 启动隔离并发基线测试：{workers} 并发线程，总计 {total_requests} 次列表查询...", flush=True)
+def run_perf_baseline(
+    java_exe: str,
+    jar: Path,
+    regions: Path,
+    workers: int,
+    total_requests: int,
+    db_url: str,
+    db_user: str,
+    db_password: str,
+    *,
+    allow_non_test: bool = False,
+) -> None:
+    print(f"[PERF] 启动 MySQL 8 并发基线测试：{workers} 并发线程，总计 {total_requests} 次列表查询...", flush=True)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -83,26 +131,26 @@ def run_perf_baseline(java_exe: str, jar: Path, regions: Path, workers: int, tot
         "MSHD_ADMIN_PASSWORD": secrets.token_urlsafe(24),
         "MSHD_PROVIDER_KEY": secrets.token_urlsafe(24),
     }
-    env = {**os.environ, **creds}
+    env = {
+        **os.environ,
+        **creds,
+        "SPRING_DATASOURCE_URL": db_url,
+        "SPRING_DATASOURCE_USERNAME": db_user,
+        "SPRING_DATASOURCE_PASSWORD": db_password,
+    }
     with tempfile.TemporaryDirectory(prefix="mshd-perf-") as tmp:
-        log = Path(tmp) / "perf-service.log"
+        root = Path(tmp)
+        reset_mysql_schema(java_exe, jar, root, db_url, db_user, db_password, allow_non_test=allow_non_test)
+        log = root / "perf-service.log"
         with log.open("wb") as stream:
+            flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             proc = subprocess.Popen(
-                [java_exe, "-jar", str(jar), f"--server.port={port}",
-                 f"--mshd.regions={regions}", f"--mshd.backup-dir={Path(tmp) / 'backups'}"],
-                cwd=tmp, env=env, stdout=stream, stderr=subprocess.STDOUT,
+                [java_exe, "-jar", str(jar), "--server.address=127.0.0.1", f"--server.port={port}",
+                 f"--mshd.regions={regions}", f"--mshd.backup-dir={root / 'backups'}"],
+                cwd=tmp, env=env, stdout=stream, stderr=subprocess.STDOUT, creationflags=flags,
             )
             try:
-                for _ in range(150):
-                    if proc.poll() is not None:
-                        raise RuntimeError("性能测试服务提前退出")
-                    try:
-                        if request(base, "/health")[0] == 200:
-                            break
-                    except (OSError, URLError):
-                        time.sleep(0.2)
-                else:
-                    raise RuntimeError("性能测试服务启动超时")
+                wait_service_ready(proc, base)
 
                 _, login_resp = post_json(base, "/auth/login", {
                     "username": "course-admin", "password": creds["MSHD_ADMIN_PASSWORD"]
@@ -151,6 +199,9 @@ def run_perf_baseline(java_exe: str, jar: Path, regions: Path, workers: int, tot
                     flush=True,
                 )
                 assert n == total_requests, "性能基线存在失败请求"
+            except Exception:
+                print(log.read_text(encoding="utf-8", errors="replace")[-10000:])
+                raise
             finally:
                 proc.terminate()
                 try:
@@ -165,21 +216,30 @@ def main() -> None:
     parser.add_argument("--java", default=None, help="Java 17+ 可执行文件路径")
     parser.add_argument("--jar", type=Path, default=DEFAULT_JAR, help="待验收 JAR 路径")
     parser.add_argument("--regions", type=Path, default=DEFAULT_REGIONS, help="地区字典 .xls 路径")
+    parser.add_argument("--db-url", default=None, help="MySQL 8 JDBC URL（默认读取 SPRING_DATASOURCE_URL 或 MSHD_DB_*）")
+    parser.add_argument("--db-user", default=None, help="MySQL 8 用户名")
+    parser.add_argument("--db-password", default=None, help="MySQL 8 密码")
     parser.add_argument("--skip-build", action="store_true", help="跳过 Maven 测试与打包")
+    parser.add_argument("--allow-non-test-db", action="store_true", help="显式允许重置名称不含 test 的目标库")
     parser.add_argument("--perf", action="store_true", help="额外执行本机并发查询性能基线测试")
-    parser.add_argument("--perf-workers", type=int, default=20, help="性能测试并发线程数")
-    parser.add_argument("--perf-requests", type=int, default=200, help="性能测试总请求数")
+    parser.add_argument("--perf-workers", type=int, default=50, help="性能测试并发线程数（默认 50）")
+    parser.add_argument("--perf-requests", type=int, default=500, help="性能测试总请求数（默认 500）")
     args = parser.parse_args()
 
     java_exe, java_home = resolve_java(args.java)
+    db_url, db_user, db_password = resolve_mysql_config(args.db_url, args.db_user, args.db_password)
     print(f"使用 Java: {java_exe}", flush=True)
+    print(f"目标 MySQL: {db_url.split('?', 1)[0]} (user={db_user})", flush=True)
     if not args.skip_build:
-        run_maven(java_home)
+        run_maven(java_home, db_url, db_user, db_password, allow_non_test=args.allow_non_test_db)
     jar = args.jar.resolve(strict=True)
     regions = args.regions.resolve(strict=True)
-    run_e2e(java_exe, jar, regions)
+    run_e2e(java_exe, jar, regions, db_url, db_user, db_password, allow_non_test=args.allow_non_test_db)
     if args.perf:
-        run_perf_baseline(java_exe, jar, regions, args.perf_workers, args.perf_requests)
+        run_perf_baseline(
+            java_exe, jar, regions, args.perf_workers, args.perf_requests,
+            db_url, db_user, db_password, allow_non_test=args.allow_non_test_db,
+        )
     print("全部验证通过。", flush=True)
 
 

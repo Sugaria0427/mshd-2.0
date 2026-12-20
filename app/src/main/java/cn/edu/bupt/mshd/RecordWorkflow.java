@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -61,8 +62,9 @@ class RecordWorkflow {
                 LEFT JOIN ingest_correction c ON c.request_no=i.request_no AND c.line_no=i.line_no
                 WHERE i.outcome_json IS NOT NULL AND c.version_id IS NULL ORDER BY b.received_at DESC,i.line_no
                 """, (r, n) -> {
+            var dt = r.getObject(5, OffsetDateTime.class);
             var entry = json.createObjectNode().put("request_no", r.getString(1)).put("line_no", r.getInt(2))
-                    .put("received_at", r.getString(5)).put("origin", r.getString(6));
+                    .put("received_at", dt == null ? null : dt.toString()).put("origin", r.getString(6));
             entry.set("outcome", settings.document(r.getString(4)));
             entry.set("original", settings.document(r.getString(3)));
             return entry;
@@ -182,7 +184,10 @@ class RecordWorkflow {
                 .stream().findFirst().orElseThrow(() -> notFound("该版本没有可读媒体"));
     }
 
-    @Scheduled(fixedDelayString = "${mshd.archive-delay-ms:60000}")
+    @Scheduled(
+            fixedDelayString = "${mshd.archive-delay-ms:60000}",
+            initialDelayString = "${mshd.archive-initial-delay-ms:60000}"
+    )
     @Transactional
     public void scheduleArchive() {
         archive("scheduler");
