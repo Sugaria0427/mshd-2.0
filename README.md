@@ -42,7 +42,7 @@ MSHD 2.0 是国家震情应急管理系统的子系统，核心目标是：**面
 
 ## 环境要求与支持平台
 
-- **已验证平台**：Windows 11（PowerShell 5.1 / 7）
+- **已验证平台**：Windows 11（PowerShell 5.1 / 7）、Linux（Bash / Docker Compose；GitHub Actions `ubuntu-latest` CI 自动校验）
 - **Java**：JDK 17 及以上（Maven Wrapper 随仓附带，无需预装 Maven）
 - **Python**：3.10 及以上（用于执行聚合端到端验收与并发性能基线脚本）
 - **地区字典**：
@@ -79,6 +79,31 @@ $env:MSHD_JWT_SECRET     = Read-Host '设置稳定会话签名密钥（建议至
 2. 浏览器访问 `http://127.0.0.1:8080/`，首次使用 `course-admin` 与刚才设置的密码登录。首次启动后账户写入 H2 数据库，后续重启沿用同一账户。设置 `MSHD_JWT_SECRET` 后，重启也不会使已有 JWT 因签名密钥变化而失效。
 3. 进入左侧导航 **「接入与异常校核」**，点击 **下载样例 CSV** 并上传，随后可在 **「态势总览」**、**「灾情列表」**（点击单条记录展开 36 位编码五段解剖抽屉）与 **「统计分析」** 中查看解码与聚合结果。
 
+### 4. Docker Compose 三层容器一键启动（推荐）
+
+需要本机或校内 Linux 服务器以“Nginx 网关 → Spring Boot API → MySQL 8 底座”三层拓扑运行时（详见 [ADR-003](docs/adr/ADR-003-containerized-three-tier-deployment-and-ci-gates.md)；说明：在 `#3` V1 与 `#4` V2 合入前，`api` 仍暂用过渡期嵌入式 H2、`gateway` 暂反代后端内置页面，`mysql` 容器已就绪待 V1 激活切换）：
+
+```bash
+cp .env.example .env
+# 正式/服务器部署前请将 .env 中所有占位密码替换为随机强凭据
+docker compose up -d --build --wait
+# 默认入口：http://127.0.0.1:18080/（挂载 ../region_code(1).xls 请确保文件可读并叠加 -f deploy/compose.full-regions.yaml）
+```
+
+Linux/macOS 裸机运行需先注入凭据环境变量再启动（与 Windows 版 `scripts/run-local.ps1` 对等）：
+
+```bash
+export MSHD_ADMIN_PASSWORD='<至少 12 位管理员密码>'
+export MSHD_PROVIDER_KEY='<至少 16 位接入密钥>'
+./scripts/run-local.sh --port 8080 --build
+```
+
+部署完成后运行只读冒烟校验（纯文本解析 `.env`，不经过 shell `source` 且不污染正式库；一次性测试库或 CI 可追加 `--smoke-ingest` 验证写入闭环）：
+
+```bash
+python3 scripts/check_deployment.py --base-url http://127.0.0.1:18080 --env-file .env
+```
+
 ---
 
 ## 聚合验证与性能基线
@@ -114,9 +139,12 @@ mshd-2.0/
 ├── README.md                 # 项目总览、界面展示、快速启动与文档导航
 ├── AGENTS.md                 # 人与 Agent 共用的仓库治理宪法与业务不变量
 ├── .env.example              # 环境变量键名与安全占位示例
-├── app/                      # Spring Boot 3.2 后端与离线原生 Web 前端（v2.1.1）
+├── compose.yaml              # v4.0 三层容器编排（gateway / api / mysql，项目名 mshd）
+├── .github/workflows/ci.yml  # GitHub Actions 自动化验证、构建与容器冒烟流水线
+├── deploy/                   # 多阶段 Dockerfile、Nginx 网关配置与 Compose 叠加层
+├── app/                      # Spring Boot 3.2 后端与过渡期离线原生 Web 前端（v3.0.0）
 │   └── README.md             # 应用子系统契约：模块映射、API、配置与失败语义
-├── scripts/                  # 聚合验证、本地启动与只读数据源样例建表脚本
+├── scripts/                  # 聚合验证、部署冒烟、跨平台启动与演示造数脚本
 └── docs/                     # 全生命周期过程文档（唯一权威索引见 docs/README.md）
     ├── README.md             # 文档地图与单一事实来源矩阵
     ├── 00-project-brief/     # 课程原始实验项目需求书与 36 位编码表
@@ -138,6 +166,6 @@ mshd-2.0/
 | 查看应用模块边界、API 契约与配置优先级 | [app/README.md](app/README.md) |
 | 查阅软件测试计划、验收与性能实测报告 | [docs/04-testing/MSHD2.0软件测试报告.md](docs/04-testing/MSHD2.0软件测试报告.md) |
 | 查阅全链路质量审评与缺陷修复账本 | [docs/review/全链路质量审评与迭代报告.md](docs/review/全链路质量审评与迭代报告.md) |
-| 查阅架构决策记录（ADR） | [ADR-001](docs/adr/ADR-001-monolith-h2-and-native-web.md) · [ADR-002](docs/adr/ADR-002-coding-validation-and-statistics-invariants.md) |
+| 查阅架构决策记录（ADR） | [ADR-001](docs/adr/ADR-001-monolith-h2-and-native-web.md) · [ADR-002](docs/adr/ADR-002-coding-validation-and-statistics-invariants.md) · [ADR-003](docs/adr/ADR-003-containerized-three-tier-deployment-and-ci-gates.md) |
 | 部署、试运行与回退操作 | [docs/05-delivery/交付与试运行手册.md](docs/05-delivery/交付与试运行手册.md) |
 | 遵守开发、评审、测试与 Git 规范 | [AGENTS.md](AGENTS.md) |
