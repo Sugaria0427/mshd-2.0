@@ -23,6 +23,21 @@ jobs:
     name: Backend Verify (JUnit + E2E)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: mshd_test
+          MYSQL_USER: mshd
+          MYSQL_PASSWORD: ci-test-db-password-2026
+          MYSQL_ROOT_PASSWORD: ci-root-db-password-2026
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -umshd -pci-test-db-password-2026 --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=18
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,6 +56,13 @@ jobs:
           python-version: "3.12"
 
       - name: Run JUnit, Maven package, and isolated E2E (A01-A08)
+        env:
+          MSHD_DB_HOST: "127.0.0.1"
+          MSHD_DB_PORT: "3306"
+          MSHD_TEST_DB_NAME: "mshd_test"
+          MSHD_DB_USER: "mshd"
+          MSHD_DB_USERNAME: "mshd"
+          MSHD_DB_PASSWORD: "ci-test-db-password-2026"
         run: python3 scripts/verify.py --regions app/src/test/resources/test-regions.csv
 
   frontend-build:

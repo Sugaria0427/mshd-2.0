@@ -1,7 +1,7 @@
 spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://${MSHD_DB_HOST:127.0.0.1}:${MSHD_DB_PORT:3306}/${MSHD_TEST_DB_NAME:mshd_test}?useUnicode=true&characterEncoding=UTF-8&connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true&preserveInstants=true&allowPublicKeyRetrieval=true&useSSL=false}
-    username: ${SPRING_DATASOURCE_USERNAME:${MSHD_DB_USERNAME:mshd}}
+    username: ${SPRING_DATASOURCE_USERNAME:${MSHD_DB_USERNAME:${MSHD_DB_USER:mshd}}}
     password: ${SPRING_DATASOURCE_PASSWORD:${MSHD_DB_PASSWORD:}}
 mshd:
   ingest-delay-ms: 3600000

@@ -1,6 +1,6 @@
 # ADR-003：演进为容器化三层分层部署与自动化 CI 质量门禁
 
-- **状态**：已采纳（v4.0 第一阶段基础设施已落地并实测；MySQL 8 / Vue 3 / 校内服务器实机上线按 `#2` 分阶段推进）
+- **状态**：已采纳（v4.0 三层容器编排、CI 门禁、MySQL 8 + Flyway + Actuator 与 Vue 3 前端静态产物已并入；校内服务器实机上线与 V3 领域重构按 `#2` 分阶段推进）
 - **日期**：2026-12-20
 - **关联文档**：[ADR-001](ADR-001-monolith-h2-and-native-web.md)、[概要设计说明书](../02-architecture/MSHD2.0概要设计说明书.md)（第 3 章、第 4 章）、[交付与试运行手册](../05-delivery/交付与试运行手册.md)
 - **关联任务**：主任务 `#2`（子任务 `#3` V1、`#4` V2、`#5` V3、`#6` V4）
@@ -43,5 +43,5 @@
 ## 后果与演进阶段边界
 
 - **第一阶段已就绪（本 ADR 落地范围）**：任意装有 Docker 的 Linux/macOS/Windows 主机均可通过 `cp .env.example .env && docker compose up -d --build` 拉起三层栈并通过自动化冒烟；每次 PR 均受 CI 门禁自动校验。
-- **当前过渡状态说明**：在 `#3` V1（MySQL 8 + Flyway）与 `#4` V2（Vue 3 独立工程）合入前，Compose 中的 `api` 容器仍运行过渡期嵌入式 H2（数据落于 `api_data` 卷），`gateway` 容器仍反代后端内置页面；`mysql` 容器已就绪待 V1 切换数据源。
+- **当前集成状态说明**：V1（`#3`，MySQL 8 + Flyway + Actuator）已默认接管主数据源，`api` 启动时自动执行 `V1__init.sql` 迁移并由 `check_deployment.py` 严格校验 `/actuator/health -> 200 UP`；Vue 3 前端重构（PR `#9`）的构建产物已随 `app/src/main/resources/static/` 打包并由 `gateway` 反代提供（后续 `#4` V2 可进一步演进为独立静态容器）。
 - **后续收口条件**：待 `#3`、`#4`、`#5` 合入 `feat/v4-architecture` 并确认上线窗口后，在校内服务器 `~/mshd-2.0` 部署真实环境（`18080` 端口），并同步更新测试报告中的 MySQL 8 并发压测数据。

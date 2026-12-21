@@ -100,6 +100,7 @@ def resolve_mysql_config(db_url=None, db_user=None, db_password=None):
         db_user
         or os.environ.get("SPRING_DATASOURCE_USERNAME")
         or os.environ.get("MSHD_DB_USERNAME")
+        or os.environ.get("MSHD_DB_USER")
         or "mshd"
     )
     if db_password is not None:

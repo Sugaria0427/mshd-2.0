@@ -149,9 +149,6 @@ class DeploymentSmoke:
 
     def check_actuator(self) -> None:
         status, _, raw = self.request("/actuator/health")
-        if status == 404:
-            print("[INFO] /actuator/health -> 404（待 V1 #3 接入 Spring Boot Actuator，当前跳过）", flush=True)
-            return
         if status != 200:
             raise RuntimeError(f"/actuator/health 返回异常 HTTP {status}: {raw.decode('utf-8', errors='replace')[:200]}")
         try:
