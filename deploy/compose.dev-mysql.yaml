@@ -1,0 +1,6 @@
+# 仅本地开发用：将 MySQL 8 端口仅绑定到 loopback 13306，方便 V1 (#3) / V3 (#5) 宿主机直连测试。
+# 用法：docker compose -f compose.yaml -f deploy/compose.dev-mysql.yaml up -d mysql
+services:
+  mysql:
+    ports:
+      - "${MSHD_MYSQL_BIND:-127.0.0.1}:${MSHD_MYSQL_PORT:-13306}:3306"

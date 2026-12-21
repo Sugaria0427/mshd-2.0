@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+
+FROM maven:3.9-eclipse-temurin-17-alpine AS builder
+WORKDIR /build/app
+
+COPY app/pom.xml ./
+RUN mvn -B -q dependency:go-offline
+
+COPY app/src ./src
+RUN mvn -B -DskipTests package \
+  && set -- $(find /build/app/target -maxdepth 1 -type f -name 'mshd-core-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar') \
+  && test "$#" -eq 1 \
+  && cp "$1" /build/mshd-core.jar
+
+FROM eclipse-temurin:17-jre-alpine AS runtime
+WORKDIR /app
+
+RUN addgroup -S -g 10001 mshd \
+  && adduser -S -u 10001 -G mshd -H -D mshd \
+  && mkdir -p /app/data /app/storage/media /app/backups /app/regions /app/defaults \
+  && chown -R mshd:mshd /app
+
+COPY --from=builder --chown=mshd:mshd /build/mshd-core.jar /app/mshd-core.jar
+# Preserve .csv extension: RegionDictionary switches CSV vs XLS parser by filename suffix.
+COPY --chown=mshd:mshd app/src/test/resources/test-regions.csv /app/defaults/test-regions.csv
+
+ENV SERVER_ADDRESS=0.0.0.0 \
+    SERVER_PORT=8080 \
+    MSHD_REGIONS=/app/defaults/test-regions.csv \
+    MSHD_BACKUP_DIR=/app/backups \
+    MSHD_MEDIA_DIR=/app/storage/media \
+    JDK_JAVA_OPTIONS="-Duser.timezone=Asia/Shanghai -XX:MaxRAMPercentage=75.0 -XX:+UseG1GC"
+
+USER mshd
+EXPOSE 8080
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=5 \
+  CMD wget -qO- http://127.0.0.1:8080/api/v1/health | grep -q '"OK"' || exit 1
+
+ENTRYPOINT ["java", "-jar", "/app/mshd-core.jar"]
