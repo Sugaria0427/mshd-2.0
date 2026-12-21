@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
@@ -274,25 +275,17 @@ class BackupService {
                 return new RestoreOutcome(false, findRestoreJob(restoreId));
             }
 
+            IdentityReset reset;
             try {
-                transactions.executeWithoutResult(status -> {
-                    applySnapshot(preCheck);
-                    auth.ensureBootstrapAccount();
+                reset = transactions.execute(status -> {
+                    IdentityReset nextIds = applySnapshot(preCheck);
                     List<Map<String, Object>> postDiffs = verifyDatabaseAgainstManifest(preCheck.manifest());
                     if (!postDiffs.isEmpty()) {
                         throw new RestoreVerificationException(postDiffs);
                     }
+                    auth.ensureBootstrapAccount();
+                    return nextIds;
                 });
-                settings.invalidateCache();
-
-                long rtoMs = Math.max(1L, (System.nanoTime() - nanoStart) / 1_000_000L);
-                long restoreId = insertRestoreJob(backupId, actor, recoveryPoint, startedAt,
-                        DeliverySettings.now(), rpoSeconds, rtoMs,
-                        "PASSED", "COMPLETED", settings.encode(List.of()));
-                audit.record(actor, "RESTORE_RUN", Long.toString(backupId), null, "SUCCESS",
-                        Map.of("restore_id", restoreId, "rpo_seconds", rpoSeconds,
-                                "rto_ms", rtoMs, "diff_count", 0));
-                return new RestoreOutcome(true, findRestoreJob(restoreId));
             } catch (RuntimeException e) {
                 long rtoMs = Math.max(1L, (System.nanoTime() - nanoStart) / 1_000_000L);
                 List<Map<String, Object>> errDiff = e instanceof RestoreVerificationException verification
@@ -306,10 +299,31 @@ class BackupService {
                         Map.of("restore_id", restoreId, "error", errDiff.get(0).get("message")));
                 return new RestoreOutcome(false, findRestoreJob(restoreId));
             }
+
+            settings.invalidateCache();
+            if (reset != null) {
+                try {
+                    restartIdentity("disaster_record", reset.nextRecordId());
+                    restartIdentity("record_version", reset.nextVersionId());
+                    restartIdentity("dictionary_release", reset.nextDictId());
+                } catch (RuntimeException e) {
+                    LOG.warn("Snapshot restore committed for backup #{}, but post-commit AUTO_INCREMENT alignment failed",
+                            backupId, e);
+                }
+            }
+
+            long rtoMs = Math.max(1L, (System.nanoTime() - nanoStart) / 1_000_000L);
+            long restoreId = insertRestoreJob(backupId, actor, recoveryPoint, startedAt,
+                    DeliverySettings.now(), rpoSeconds, rtoMs,
+                    "PASSED", "COMPLETED", settings.encode(List.of()));
+            audit.record(actor, "RESTORE_RUN", Long.toString(backupId), null, "SUCCESS",
+                    Map.of("restore_id", restoreId, "rpo_seconds", rpoSeconds,
+                            "rto_ms", rtoMs, "diff_count", 0));
+            return new RestoreOutcome(true, findRestoreJob(restoreId));
         }
     }
 
-    private void applySnapshot(VerificationReport report) {
+    private IdentityReset applySnapshot(VerificationReport report) {
         JsonNode tables = report.snapshot();
         db.update("DELETE FROM ingest_correction");
         db.update("DELETE FROM media_asset");
@@ -445,13 +459,14 @@ class BackupService {
                     parseOffset(row.path("sent_at")));
         }
 
-        restartIdentity("disaster_record", "record_id", Math.max(1L, maxRecordId + 1L));
-        restartIdentity("record_version", "version_id", Math.max(1L, maxVersionId + 1L));
-        restartIdentity("dictionary_release", "version_id", Math.max(2L, maxDictId + 1L));
+        return new IdentityReset(
+                Math.max(1L, maxRecordId + 1L),
+                Math.max(1L, maxVersionId + 1L),
+                Math.max(2L, maxDictId + 1L));
     }
 
-    private void restartIdentity(String table, String column, long nextValue) {
-        db.execute("ALTER TABLE " + table + " ALTER COLUMN " + column + " RESTART WITH " + nextValue);
+    private void restartIdentity(String table, long nextValue) {
+        db.execute("ALTER TABLE " + table + " AUTO_INCREMENT = " + nextValue);
     }
 
     private VerificationReport inspectBackup(long backupId) {
@@ -668,7 +683,7 @@ class BackupService {
             var ps = c.prepareStatement("""
                     INSERT INTO backup_job(backup_type, actor, started_at, location, status)
                     VALUES (?, ?, ?, ?, 'RUNNING')
-                    """, new String[]{"BACKUP_ID"});
+                    """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, type);
             ps.setString(2, actor);
             ps.setObject(3, startedAt);
@@ -687,7 +702,7 @@ class BackupService {
                     INSERT INTO restore_job(backup_id, actor, recovery_point, started_at, finished_at,
                                             rpo_seconds, rto_ms, verify_result, status, diff_report)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, new String[]{"RESTORE_ID"});
+                    """, Statement.RETURN_GENERATED_KEYS);
             ps.setLong(1, backupId);
             ps.setString(2, actor);
             ps.setObject(3, recoveryPoint);
@@ -839,6 +854,7 @@ class BackupService {
     }
 
     record RestoreOutcome(boolean restored, Map<String, Object> job) {}
+    private record IdentityReset(long nextRecordId, long nextVersionId, long nextDictId) {}
     private record MediaRow(long versionId, String fileName, String mimeType, byte[] content) {}
     private record SnapshotData(Map<String, List<Map<String, Object>>> tables, List<MediaRow> mediaRows) {}
     private record BackupJobRow(long backupId, String location, String checksum, String status, OffsetDateTime finishedAt) {}

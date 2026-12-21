@@ -10,9 +10,11 @@ import cn.edu.bupt.mshd.CourseAuth.Access;
 import cn.edu.bupt.mshd.CourseAuth.BatchCaller;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.Iterator;
@@ -120,7 +122,10 @@ class IngestService {
         });
     }
 
-    @Scheduled(fixedDelay = 400)
+    @Scheduled(
+            fixedDelayString = "${mshd.ingest-delay-ms:400}",
+            initialDelayString = "${mshd.ingest-initial-delay-ms:400}"
+    )
     public void processNextBatch() {
         synchronized (batchWorkerLock) {
             var batches = db.query("""
@@ -387,16 +392,17 @@ class IngestService {
 
     private Outcome saveVersion(int lineNo, String code, ObjectNode payload, OffsetDateTime effective,
                                 String basis, String quality, List<TextCodec.FieldError> errors, MediaUpload.Asset media) {
+        OffsetDateTime effectiveMillis = effective.truncatedTo(ChronoUnit.MILLIS);
         var logical = resolveOrCreateRecord(code);
         int number = logical.lastVersion() + 1;
         payload.put("record_id", logical.id());
         payload.put("version_no", number);
         payload.put("quality_status", quality);
-        payload.put("effective_at", effective.toString());
+        payload.put("effective_at", effectiveMillis.toString());
         payload.put("effective_time_basis", basis);
-        long versionId=insertId("VERSION_ID",
+        long versionId=insertId(
                 "INSERT INTO record_version(record_id, version_no, effective_at, quality_status, payload) VALUES (?, ?, ?, ?, ?)",
-                logical.id(), number, effective, quality, stringify(payload));
+                logical.id(), number, effectiveMillis, quality, stringify(payload));
         db.update("""
                 UPDATE disaster_record SET last_version_no = ?, current_version_id = (
                     SELECT version_id FROM record_version WHERE record_id = ?
@@ -410,23 +416,26 @@ class IngestService {
     }
 
     private LogicalId resolveOrCreateRecord(String code) {
-        var prior = db.query("SELECT record_id, last_version_no FROM disaster_record WHERE business_code = ? FOR UPDATE",
-                (rs, n) -> new LogicalId(rs.getLong(1), rs.getInt(2)), code);
-        if (!prior.isEmpty()) {
-            return prior.get(0);
+        var existing = db.queryForList("SELECT record_id FROM disaster_record WHERE business_code = ?", Long.class, code);
+        if (!existing.isEmpty()) {
+            var locked = db.query("SELECT record_id, last_version_no FROM disaster_record WHERE business_code = ? FOR UPDATE",
+                    (rs, n) -> new LogicalId(rs.getLong(1), rs.getInt(2)), code);
+            if (!locked.isEmpty()) {
+                return locked.get(0);
+            }
         }
-        try {
-            return new LogicalId(insertId("RECORD_ID", "INSERT INTO disaster_record(business_code) VALUES (?)", code), 0);
-        } catch (org.springframework.dao.DuplicateKeyException e) {
-            return db.query("SELECT record_id, last_version_no FROM disaster_record WHERE business_code = ? FOR UPDATE",
-                    (rs, n) -> new LogicalId(rs.getLong(1), rs.getInt(2)), code).get(0);
-        }
+        db.update("""
+                INSERT INTO disaster_record(business_code) VALUES (?)
+                ON DUPLICATE KEY UPDATE record_id = record_id
+                """, code);
+        return db.query("SELECT record_id, last_version_no FROM disaster_record WHERE business_code = ? FOR UPDATE",
+                (rs, n) -> new LogicalId(rs.getLong(1), rs.getInt(2)), code).get(0);
     }
 
-    private long insertId(String column, String statement, Object... args) {
+    private long insertId(String statement, Object... args) {
         var key = new GeneratedKeyHolder();
         db.update(conn -> {
-            var sql = conn.prepareStatement(statement, new String[]{column});
+            var sql = conn.prepareStatement(statement, Statement.RETURN_GENERATED_KEYS);
             for (int i = 0; i < args.length; i++) sql.setObject(i + 1, args[i]);
             return sql;
         }, key);
@@ -521,7 +530,7 @@ class IngestService {
     }
 
     private static OffsetDateTime now() {
-        return OffsetDateTime.now(TextCodec.BUSINESS_ZONE);
+        return OffsetDateTime.now(TextCodec.BUSINESS_ZONE).truncatedTo(ChronoUnit.MILLIS);
     }
 
     record Acceptance(String requestNo, String status, int totalCount, String resultUrl, boolean replay) {}

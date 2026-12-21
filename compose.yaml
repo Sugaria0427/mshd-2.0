@@ -61,13 +61,14 @@ services:
       MSHD_MEDIA_DIR: "/app/storage/media"
       MSHD_BACKUP_DELAY_MS: "${MSHD_BACKUP_DELAY_MS:-900000}"
       MSHD_BACKUP_INITIAL_DELAY_MS: "${MSHD_BACKUP_INITIAL_DELAY_MS:-900000}"
-      # 与 V1 (#3) 的数据源切换契约：当前过渡期未激活 mysql profile（仍落盘 api_data 卷）。
-      # V1 合入时请在 application-mysql.yml 绑定下列 MSHD_DB_*（内网 JDBC 建议带 allowPublicKeyRetrieval=true），
-      # 同步在此打开 SPRING_PROFILES_ACTIVE: "mysql" 并在 check_deployment.py 校验真实 MySQL 数据源生效。
+      # V1 (#3) 已默认直连 MySQL 8 并由 Flyway 自动执行 V1__init.sql 迁移。
+      # 同时注入 MSHD_DB_USER 与 MSHD_DB_USERNAME 以兼容存量 .env 与测试脚本。
+      # 保留 api_data 卷挂载以免影响存量升级前的卷定义。
       MSHD_DB_HOST: "mysql"
       MSHD_DB_PORT: "3306"
       MSHD_DB_NAME: "${MSHD_DB_NAME:-mshd}"
       MSHD_DB_USER: "${MSHD_DB_USER:-mshd}"
+      MSHD_DB_USERNAME: "${MSHD_DB_USER:-mshd}"
       MSHD_DB_PASSWORD: "${MSHD_DB_PASSWORD:?请先在 .env 中设置 MSHD_DB_PASSWORD}"
     volumes:
       - api_data:/app/data

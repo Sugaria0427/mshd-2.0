@@ -32,15 +32,21 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestExecutionListeners;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
+@TestExecutionListeners(
+    listeners = MysqlTestSupport.class,
+    mergeMode = TestExecutionListeners.MergeMode.MERGE_WITH_DEFAULTS
+)
 @TestPropertySource(properties = {
-    "spring.datasource.url=jdbc:h2:mem:mshd_iter3;DB_CLOSE_DELAY=-1",
     "mshd.regions=classpath:test-regions.csv",
     "mshd.admin-password=TestAdminPassword2026!",
     "mshd.provider-key=test-provider-key-2026-secret",
@@ -222,7 +228,10 @@ class IterationThreeWorkflowTest {
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(json.readTree(restoreResp).path("data").path("rto_ms").asLong()).isGreaterThanOrEqualTo(1L);
 
-        mvc.perform(get("/api/v1/policy").header("Authorization", "Bearer " + adminToken))
+        String afterRestoreAdminToken = login("course-admin", ADMIN_PASS);
+        assertThat(afterRestoreAdminToken).isNotBlank();
+
+        mvc.perform(get("/api/v1/policy").header("Authorization", "Bearer " + afterRestoreAdminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.live_days").value(30));
 
@@ -495,30 +504,38 @@ class IterationThreeWorkflowTest {
     @Transactional
     void inheritsLegacyReleasesAcrossGapsAndRespectsRollback(
             @Autowired JdbcTemplate db, @Autowired DeliverySettings settings, @Autowired TextCodec codec) {
-        String insert = "INSERT INTO dictionary_release(published_at, entries) VALUES (CURRENT_TIMESTAMP, ?)";
-        db.update(insert, """
-                [{"type":"source","code":"102","label":"甲"}]
-                """);
-        long first = db.queryForObject("SELECT MAX(version_id) FROM dictionary_release", Long.class);
-        db.update(insert, "[]");
-        db.update("DELETE FROM dictionary_release WHERE version_id > ?", first);
-        db.update(insert, """
-                [{"type":"source","code":"103","label":"乙"}]
-                """);
-        long second = db.queryForObject("SELECT MAX(version_id) FROM dictionary_release", Long.class);
-        settings.rollbackDictionary("admin", second);
-        var changes = settings.document("""
-                [{"type":"source","code":"104","label":"丙"}]
-                """);
-        settings.publish("admin", changes, codec);
-        assertThat(settings.overrides(settings.currentVersion()))
-                .containsEntry("source:102", "甲").containsEntry("source:103", "乙").containsEntry("source:104", "丙");
-        assertThat(settings.revisions().get(1).get("base_version")).isEqualTo(first);
+        try {
+            db.update("UPDATE delivery_policy SET active_dict_version = NULL WHERE policy_id = 1");
+            db.update("DELETE FROM dictionary_release");
+            settings.invalidateCache();
 
-        settings.rollbackDictionary("admin", first);
-        settings.publish("admin", changes, codec);
-        assertThat(settings.overrides(settings.currentVersion()))
-                .containsEntry("source:102", "甲").containsEntry("source:104", "丙").doesNotContainKey("source:103");
+            String insert = "INSERT INTO dictionary_release(published_at, entries) VALUES (CURRENT_TIMESTAMP, ?)";
+            db.update(insert, """
+                    [{"type":"source","code":"102","label":"甲"}]
+                    """);
+            long first = db.queryForObject("SELECT MAX(version_id) FROM dictionary_release", Long.class);
+            db.update(insert, "[]");
+            db.update("DELETE FROM dictionary_release WHERE version_id > ?", first);
+            db.update(insert, """
+                    [{"type":"source","code":"103","label":"乙"}]
+                    """);
+            long second = db.queryForObject("SELECT MAX(version_id) FROM dictionary_release", Long.class);
+            settings.rollbackDictionary("admin", second);
+            var changes = settings.document("""
+                    [{"type":"source","code":"104","label":"丙"}]
+                    """);
+            settings.publish("admin", changes, codec);
+            assertThat(settings.overrides(settings.currentVersion()))
+                    .containsEntry("source:102", "甲").containsEntry("source:103", "乙").containsEntry("source:104", "丙");
+            assertThat(settings.revisions().get(1).get("base_version")).isEqualTo(first);
+
+            settings.rollbackDictionary("admin", first);
+            settings.publish("admin", changes, codec);
+            assertThat(settings.overrides(settings.currentVersion()))
+                    .containsEntry("source:102", "甲").containsEntry("source:104", "丙").doesNotContainKey("source:103");
+        } finally {
+            settings.invalidateCache();
+        }
     }
 
     private String login(String username, String password) throws Exception {

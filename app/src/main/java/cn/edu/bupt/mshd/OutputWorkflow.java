@@ -2,6 +2,7 @@ package cn.edu.bupt.mshd;
 
 import cn.edu.bupt.mshd.CourseAuth.Access;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -17,7 +18,10 @@ class OutputWorkflow {
     private final RecordWorkflow records;
     private static final int SIZE=200;
 
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString="${mshd.output-scan-ms:60000}")
+    @org.springframework.scheduling.annotation.Scheduled(
+            fixedDelayString = "${mshd.output-scan-ms:60000}",
+            initialDelayString = "${mshd.output-scan-initial-delay-ms:60000}"
+    )
     public void expireUnconfirmed() {
         db.update("""
                 UPDATE output_batch SET state='FAILED',failure_reason='接收确认超过 10 分钟'
@@ -90,15 +94,22 @@ class OutputWorkflow {
     Map<String,Object> status(Access access,String no) {
         var request=db.query("""
                 SELECT filter,created_at FROM output_request WHERE requester=? AND request_no=?
-                """,(r,n)->Map.of("criteria",settings.document(r.getString(1)),"created_at",r.getString(2)),access.user(),no);
+                """,(r,n)->{
+            var created = r.getObject(2, OffsetDateTime.class);
+            Map<String,Object> meta = new java.util.LinkedHashMap<>();
+            meta.put("criteria", settings.document(r.getString(1)));
+            meta.put("created_at", created == null ? null : created.toString());
+            return meta;
+        },access.user(),no);
         if (request.isEmpty()) throw RecordWorkflow.notFound("输出请求不存在");
         var batches=db.query("""
                 SELECT batch_no,state,attempts,failure_reason,sent_at,payload FROM output_batch
                 WHERE requester=? AND request_no=? ORDER BY batch_no
                 """,(r,n)->{
+            var sent = r.getObject(5, OffsetDateTime.class);
             Map<String,Object> row=new java.util.LinkedHashMap<>();
             row.put("batch_no",r.getInt(1));row.put("state",r.getString(2));row.put("attempts",r.getInt(3));
-            row.put("failure_reason",r.getString(4));row.put("sent_at",r.getString(5));
+            row.put("failure_reason",r.getString(4));row.put("sent_at",sent == null ? null : sent.toString());
             row.put("item_count",settings.document(r.getString(6)).size());
             return row;
         },access.user(),no);
@@ -112,10 +123,11 @@ class OutputWorkflow {
                 SELECT request_no, filter, created_at FROM output_request
                 WHERE requester = ? ORDER BY created_at DESC, request_no DESC LIMIT ?
                 """, (r, n) -> {
+            var created = r.getObject(3, OffsetDateTime.class);
             Map<String, Object> m = new java.util.LinkedHashMap<>();
             m.put("request_no", r.getString(1));
             m.put("criteria", settings.document(r.getString(2)));
-            m.put("created_at", r.getString(3));
+            m.put("created_at", created == null ? null : created.toString());
             return m;
         }, access.user(), clamped);
         for (var row : rows) {

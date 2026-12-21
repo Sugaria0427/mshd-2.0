@@ -1,5 +1,6 @@
-"""Run the course flow against a packaged JAR and an isolated H2 database."""
+"""Run the course flow against a packaged JAR and a MySQL 8 database."""
 import argparse
+from http.client import HTTPException
 import io
 import json
 import os
@@ -10,7 +11,7 @@ import subprocess
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
@@ -20,6 +21,54 @@ PEOPLE = "632626200206202105220204001010203001"
 SHEET_AREA = "632626200206202105220204001010301002"
 DEFAULT_JAR = REPO_ROOT / "app" / "target" / "mshd-core-2.0.0.jar"
 FALLBACK_REGIONS = REPO_ROOT / "app" / "src" / "test" / "resources" / "test-regions.csv"
+
+MYSQL_EXEC_JAVA = r"""
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+
+public class MysqlExec {
+    public static void main(String[] args) throws Exception {
+        String url = System.getenv("MSHD_TOOL_DB_URL");
+        String user = System.getenv("MSHD_TOOL_DB_USER");
+        String pass = System.getenv("MSHD_TOOL_DB_PASSWORD");
+        String script = Files.readString(Path.of(args[0]), StandardCharsets.UTF_8);
+        try (Connection conn = DriverManager.getConnection(url, user, pass);
+             Statement stmt = conn.createStatement()) {
+            for (String raw : script.split(";\\R")) {
+                String sql = raw.strip();
+                if (!sql.isEmpty()) {
+                    stmt.execute(sql);
+                }
+            }
+        }
+    }
+}
+""".strip()
+
+RESET_SCHEMA_STATEMENTS = [
+    "SET FOREIGN_KEY_CHECKS = 0",
+    "DROP TABLE IF EXISTS ingest_correction",
+    "DROP TABLE IF EXISTS media_asset",
+    "DROP TABLE IF EXISTS record_version",
+    "DROP TABLE IF EXISTS disaster_record",
+    "DROP TABLE IF EXISTS ingest_item",
+    "DROP TABLE IF EXISTS ingest_batch",
+    "DROP TABLE IF EXISTS output_batch",
+    "DROP TABLE IF EXISTS output_request",
+    "DROP TABLE IF EXISTS restore_job",
+    "DROP TABLE IF EXISTS backup_job",
+    "DROP TABLE IF EXISTS practice_event",
+    "DROP TABLE IF EXISTS dictionary_release",
+    "DROP TABLE IF EXISTS delivery_policy",
+    "DROP TABLE IF EXISTS practice_account",
+    "DROP TABLE IF EXISTS mshd_disaster_source",
+    "DROP TABLE IF EXISTS flyway_schema_history",
+    "SET FOREIGN_KEY_CHECKS = 1",
+]
 
 
 def resolve_default_regions() -> Path:
@@ -35,6 +84,106 @@ def resolve_default_regions() -> Path:
 DEFAULT_REGIONS = resolve_default_regions()
 
 
+def resolve_mysql_config(db_url=None, db_user=None, db_password=None):
+    url = db_url or os.environ.get("SPRING_DATASOURCE_URL")
+    if not url:
+        host = os.environ.get("MSHD_DB_HOST", "127.0.0.1")
+        port = os.environ.get("MSHD_DB_PORT", "3306")
+        db_name = os.environ.get("MSHD_TEST_DB_NAME", "").strip() or "mshd_test"
+        url = (
+            f"jdbc:mysql://{host}:{port}/{db_name}"
+            "?useUnicode=true&characterEncoding=UTF-8"
+            "&connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true"
+            "&preserveInstants=true&allowPublicKeyRetrieval=true&useSSL=false"
+        )
+    user = (
+        db_user
+        or os.environ.get("SPRING_DATASOURCE_USERNAME")
+        or os.environ.get("MSHD_DB_USERNAME")
+        or os.environ.get("MSHD_DB_USER")
+        or "mshd"
+    )
+    if db_password is not None:
+        password = db_password
+    elif "SPRING_DATASOURCE_PASSWORD" in os.environ:
+        password = os.environ["SPRING_DATASOURCE_PASSWORD"]
+    else:
+        password = os.environ.get("MSHD_DB_PASSWORD", "")
+    return url, user, password
+
+
+def assert_safe_test_database(url: str, allow_non_test: bool = False) -> None:
+    if allow_non_test:
+        return
+    normalized = url.removeprefix("jdbc:")
+    db_name = urlsplit(normalized).path.lstrip("/")
+    if not db_name or "test" not in db_name.lower():
+        raise RuntimeError(
+            f"拒绝在非测试数据库 '{db_name or '<empty>'}' 上执行清库重置；"
+            "请指向名称包含 test 的隔离库（如 mshd_test），或显式传入 --allow-non-test-db"
+        )
+
+
+def extract_mysql_driver(jar: Path, root: Path) -> Path:
+    driver_path = root / "mysql-connector-j.jar"
+    if driver_path.is_file():
+        return driver_path
+    with ZipFile(jar) as archive:
+        entry = next(
+            (name for name in archive.namelist() if name.startswith("BOOT-INF/lib/mysql-connector-j-")),
+            None,
+        )
+        if not entry:
+            raise RuntimeError("打包 JAR 中未找到 mysql-connector-j 驱动")
+        driver_path.write_bytes(archive.read(entry))
+    return driver_path
+
+
+def run_mysql_sql(java_exe: str, jar: Path, root: Path, url: str, user: str, password: str, statements: list[str]) -> None:
+    driver = extract_mysql_driver(jar, root)
+    tool_src = root / "MysqlExec.java"
+    if not tool_src.is_file():
+        tool_src.write_text(MYSQL_EXEC_JAVA, encoding="utf-8")
+    sql_file = root / f"exec-{secrets.token_hex(4)}.sql"
+    sql_file.write_text(";\n".join(statements) + ";\n", encoding="utf-8")
+    env = {
+        **os.environ,
+        "MSHD_TOOL_DB_URL": url,
+        "MSHD_TOOL_DB_USER": user,
+        "MSHD_TOOL_DB_PASSWORD": password,
+    }
+    try:
+        subprocess.run(
+            [java_exe, "-cp", str(driver), str(tool_src), str(sql_file)],
+            cwd=root,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "").strip()
+        raise RuntimeError(f"执行 MySQL SQL 失败: {detail}") from exc
+    finally:
+        sql_file.unlink(missing_ok=True)
+
+
+def reset_mysql_schema(
+    java_exe: str,
+    jar: Path,
+    root: Path,
+    url: str,
+    user: str,
+    password: str,
+    *,
+    allow_non_test: bool = False,
+) -> None:
+    assert_safe_test_database(url, allow_non_test=allow_non_test)
+    run_mysql_sql(java_exe, jar, root, url, user, password, RESET_SCHEMA_STATEMENTS)
+
+
 def check(condition, message):
     if not condition:
         raise AssertionError(message)
@@ -43,11 +192,36 @@ def check(condition, message):
 def request(base, path, method="GET", data=None, headers=None):
     req = Request(base + "/api/v1" + path, data, headers or {}, method=method)
     try:
+        response = urlopen(req, timeout=15)
+    except HTTPError as error:
+        response = error
+    with response:
+        return response.status, json.load(response)
+
+
+def check_actuator_health(base):
+    req = Request(base + "/actuator/health", method="GET")
+    try:
         response = urlopen(req, timeout=10)
     except HTTPError as error:
         response = error
     with response:
         return response.status, json.load(response)
+
+
+def wait_service_ready(process, base, timeout_secs=60):
+    deadline = time.monotonic() + timeout_secs
+    while time.monotonic() < deadline:
+        check(process.poll() is None, "服务在启动时退出")
+        try:
+            act_status, act_body = check_actuator_health(base)
+            api_status, _ = request(base, "/health")
+            if act_status == 200 and act_body.get("status") == "UP" and api_status == 200:
+                return
+        except (URLError, OSError, ValueError, HTTPException):
+            pass
+        time.sleep(0.25)
+    raise AssertionError(f"服务未在 {timeout_secs} 秒内就绪（/actuator/health 与 /api/v1/health）")
 
 
 def post_json(base, path, data, headers=None):
@@ -118,6 +292,9 @@ def batch_result(base, number, headers):
 
 
 def verify(base, password, key):
+    act_status, act_body = check_actuator_health(base)
+    check(act_status == 200 and act_body.get("status") == "UP", f"Actuator 健康检查失败: {act_status} {act_body}")
+
     status, credentials = post_json(base, "/auth/login", {"username": "course-admin", "password": password})
     check(status == 200, "人员登录失败")
     admin = {"Authorization": "Bearer " + credentials["data"]["token"]}
@@ -189,30 +366,42 @@ def main():
     parser.add_argument("--java", default="java")
     parser.add_argument("--jar", type=Path, default=DEFAULT_JAR)
     parser.add_argument("--regions", type=Path, default=DEFAULT_REGIONS)
+    parser.add_argument("--db-url", default=None, help="MySQL 8 JDBC URL（默认读取 SPRING_DATASOURCE_URL 或 MSHD_DB_*）")
+    parser.add_argument("--db-user", default=None, help="MySQL 8 用户名")
+    parser.add_argument("--db-password", default=None, help="MySQL 8 密码")
+    parser.add_argument("--no-reset-db", action="store_true", help="启动前不清空目标测试库")
+    parser.add_argument("--allow-non-test-db", action="store_true", help="显式允许重置名称不含 test 的目标库")
     options = parser.parse_args()
+    jar = options.jar.resolve(strict=True)
+    regions = options.regions.resolve(strict=True)
+    db_url, db_user, db_password = resolve_mysql_config(options.db_url, options.db_user, options.db_password)
+
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
-    env = dict(os.environ, MSHD_ADMIN_PASSWORD=secrets.token_urlsafe(24), MSHD_PROVIDER_KEY=secrets.token_urlsafe(24))
+    env = dict(
+        os.environ,
+        MSHD_ADMIN_PASSWORD=secrets.token_urlsafe(24),
+        MSHD_PROVIDER_KEY=secrets.token_urlsafe(24),
+        SPRING_DATASOURCE_URL=db_url,
+        SPRING_DATASOURCE_USERNAME=db_user,
+        SPRING_DATASOURCE_PASSWORD=db_password,
+    )
     base = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory(prefix="mshd-verify-") as tmp:
-        logfile = Path(tmp) / "server.log"
+        root = Path(tmp)
+        if not options.no_reset_db:
+            reset_mysql_schema(options.java, jar, root, db_url, db_user, db_password,
+                               allow_non_test=options.allow_non_test_db)
+        logfile = root / "server.log"
         with logfile.open("wb") as log:
-            command = [options.java, "-jar", str(options.jar.resolve(strict=True)), f"--server.port={port}",
-                       f"--mshd.regions={options.regions.resolve(strict=True)}"]
+            command = [options.java, "-jar", str(jar), "--server.address=127.0.0.1", f"--server.port={port}",
+                       f"--mshd.regions={regions}"]
             flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             process = subprocess.Popen(command, cwd=tmp, env=env, stdout=log, stderr=subprocess.STDOUT,
                                        creationflags=flags)
             try:
-                for _ in range(150):
-                    check(process.poll() is None, "服务在启动时退出")
-                    try:
-                        if request(base, "/health")[0] == 200:
-                            break
-                    except (URLError, OSError):
-                        time.sleep(0.2)
-                else:
-                    raise AssertionError("服务未在 30 秒内就绪")
+                wait_service_ready(process, base)
                 verify(base, env["MSHD_ADMIN_PASSWORD"], env["MSHD_PROVIDER_KEY"])
             except Exception:
                 print(logfile.read_text(encoding="utf-8", errors="replace")[-10000:])
